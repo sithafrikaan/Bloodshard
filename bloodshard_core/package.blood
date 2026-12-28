@@ -1,0 +1,6 @@
+Package {
+    name: "bloodshard_core"
+    ffi: Ffi {
+        symbols: ["bs_*"]
+    }
+}

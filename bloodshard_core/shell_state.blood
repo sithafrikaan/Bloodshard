@@ -1,0 +1,1232 @@
+namespace bloodshard_core.shell_state
+
+/// Maximum app items tracked in the App Dock shard.
+pub const MAX_DOCK_ITEMS: u64 = 16u64
+
+/// Maximum network ping sparkline samples (matches BS_NET_SPARKLINE_LEN).
+pub const MAX_SPARKLINE_LEN: u64 = 16u64
+
+/// Actions emitted by BloodShard core for the Windows host to execute.
+@derive(Copy, Eq, Show)
+pub enum HostAction {
+    None,
+    FocusApp { app_id: u64 },
+    LaunchApp { app_id: u64 },
+    MediaPlayPause,
+    MediaPrev,
+    MediaNext,
+    OpenConfig,
+    SaveConfig,
+    Quit,
+    ToggleMic,
+    OpenLauncher,
+    OpenStudio { tab_hint: u64 },
+    PinToggle { item_id: u64 },
+    ToggleEditMode,
+    ApplyAccent { r: u8, g: u8, b: u8 },
+}
+
+/// Media playback state shown in the Central Dynamic Pill.
+@derive(Copy, Eq, Show)
+pub enum MediaPlayback {
+    Idle,
+    Paused,
+    Playing,
+}
+
+/// Metadata snapshot for a single App Dock slot.
+@derive(Copy, Eq, Show)
+pub struct AppFlags {
+    pub is_running: bool
+    pub is_active: bool
+    pub is_pinned: bool
+    pub has_alert: bool
+}
+
+/// Foreground game & fullscreen status reported by the host game detector.
+@derive(Copy, Eq, Show)
+pub struct GameFocusState {
+    pub is_game_focused: bool
+    pub is_fullscreen: bool
+}
+
+/// Customization Studio window state & pop-in animation.
+@derive(Copy, Show)
+pub struct StudioState {
+    pub open: bool
+    pub active_tab: u32
+    pub open_spring: bloodshard_core.motion.Spring
+}
+
+/// Real WASAPI audio input snapshot fed by the Windows host.
+@derive(Copy, Show)
+pub struct AudioInput {
+    pub master_vol: f64
+    pub audio_peak: f64
+    pub mic_muted: bool
+    pub solo_comms_active: bool
+    pub device_count: u8
+    pub session_count: u8
+}
+
+/// Smoothed 5-bar audio-reactive equalizer & rim glow state for the Dynamic Pill.
+@derive(Show)
+pub struct AudioReactiveState {
+    pub master_vol: f64
+    pub audio_peak: f64
+    pub mic_muted: bool
+    pub solo_comms_active: bool
+    pub device_count: u8
+    pub session_count: u8
+    pub bars: [f64; 5]
+    pub rim_glow: f64
+    pub phase: f64
+    pub reactive_active: bool
+}
+
+/// Casual network ping sparkline + GPU thermal-breathing pulse state.
+@derive(Show)
+pub struct NetworkTelemetryState {
+    pub ping_ms: f64
+    pub down_mbps: f64
+    pub up_mbps: f64
+    pub online: bool
+    pub sparkline: Vec<f64>
+    pub thermal_phase: f64
+    pub thermal_pulse: f64
+}
+
+/// Dynamic Pill live event state (Agent Bridge, Screenshot Fly-In, Audio Toast).
+@derive(Copy, Show)
+pub struct PillEventState {
+    pub active: bool
+    pub kind: u8
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub remaining_secs: f64
+    pub expand_spring: bloodshard_core.motion.Spring
+}
+
+/// State of a single running or pinned app slot in the App Dock shard.
+@derive(Show)
+pub struct DockAppSlot {
+    pub app_id: u64
+    pub is_running: bool
+    pub is_active: bool
+    pub is_pinned: bool
+    pub has_alert: bool
+    pub hover_spring: bloodshard_core.motion.Spring
+    pub press_spring: bloodshard_core.motion.Spring
+}
+
+/// Live hardware rig telemetry snapshot.
+@derive(Show)
+pub struct TelemetryState {
+    pub cpu_pct: f64
+    pub ram_pct: f64
+    pub gpu_pct: f64
+    pub gpu_temp_c: f64
+    pub cpu_temp_c: f64
+    pub net_down_mbps: f64
+    pub net_up_mbps: f64
+    pub gpu_available: bool
+    pub temp_available: bool
+    pub smooth_cpu: f64
+    pub smooth_ram: f64
+    pub smooth_gpu: f64
+    pub smooth_temp_c: f64
+    pub thermal_level: bloodshard_core.shapes.ThermalLevel
+    pub initialized: bool
+}
+
+/// Live media session metadata snapshot.
+@derive(Copy, Show)
+pub struct MediaState {
+    pub has_session: bool
+    pub is_playing: bool
+    pub mic_muted: bool
+    pub volume_pct: u8
+    pub progress: f64
+}
+
+/// Live AI Plan Limits snapshot for the optional compact ring shard.
+@derive(Copy, Show)
+pub struct AiLimitsState {
+    pub available: bool
+    pub usage_fraction: f64
+    pub remaining_mins: u32
+    pub ring_spring: bloodshard_core.motion.Spring
+}
+
+/// Full telemetry feed payload matching `BsTelemetryIn`.
+@derive(Copy, Show)
+pub struct TelemetrySample {
+    pub cpu_pct: f64
+    pub ram_pct: f64
+    pub gpu_pct: f64
+    pub cpu_temp_c: f64
+    pub gpu_temp_c: f64
+    pub net_down_mbps: f64
+    pub net_up_mbps: f64
+    pub gpu_available: bool
+    pub temp_available: bool
+}
+
+/// Complete BloodShard v0.03 core state machine.
+@derive(Show)
+pub struct ShellState {
+    pub config: bloodshard_core.config.Config
+    pub screen: bloodshard_core.layout.ScreenMetrics
+    pub wallpaper_r: u8
+    pub wallpaper_g: u8
+    pub wallpaper_b: u8
+    pub palette: bloodshard_core.shapes.GlassPalette
+
+    // Clock & Media (Central Dynamic Pill)
+    pub clock_hour: u32
+    pub clock_minute: u32
+    pub clock_second: u32
+    pub clock_weekday: u32
+    pub clock_day: u32
+    pub clock_month: u32
+    pub media: MediaState
+
+    // Telemetry, Network, Audio & AI Limits
+    pub telemetry: TelemetryState
+    pub ai_limits: AiLimitsState
+    pub audio: AudioReactiveState
+    pub network: NetworkTelemetryState
+    pub pill_event: PillEventState
+
+    // App Dock
+    pub dock_apps: Vec<DockAppSlot>
+
+    // v0.02/v0.03 Search Anything Launcher, Customization Studio & Edit Mode
+    pub launcher: bloodshard_core.launcher.LauncherState
+    pub studio: StudioState
+    pub edit_mode: bloodshard_core.edit_mode.EditModeState
+
+    // Game-focus & Fullscreen safety state
+    pub game_state: GameFocusState
+
+    // Interactive Springs & Panel State
+    pub home_open: bool
+    pub home_spring: bloodshard_core.motion.Spring
+    pub search_hover_spring: bloodshard_core.motion.Spring
+    pub pill_hover_spring: bloodshard_core.motion.Spring
+    pub telemetry_hover_spring: bloodshard_core.motion.Spring
+    pub ai_hover_spring: bloodshard_core.motion.Spring
+    pub tray_hover_spring: bloodshard_core.motion.Spring
+    pub tray_visible: bool
+    pub tray_width_dip: f64
+    pub bar_visibility_spring: bloodshard_core.motion.Spring
+    pub fullscreen_hidden: bool
+
+    // Pointer & Hit State
+    pub pointer_x: f64
+    pub pointer_y: f64
+    pub pointer_inside: bool
+    pub hovered: bloodshard_core.layout.HitTarget
+    pub pressed: bloodshard_core.layout.HitTarget
+
+    // Cached layout & FIFO host action queue
+    pub layout: bloodshard_core.layout.BarLayout
+    pub pending_actions: Vec<HostAction>
+}
+
+pub fn DockAppSlot.new(
+    app_id: u64,
+    flags: AppFlags,
+    preset: bloodshard_core.motion.MotionPreset,
+) -> DockAppSlot {
+    DockAppSlot {
+        app_id,
+        is_running: flags.is_running,
+        is_active: flags.is_active,
+        is_pinned: flags.is_pinned,
+        has_alert: flags.has_alert,
+        hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        press_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+    }
+}
+
+pub fn TelemetryState.default() -> TelemetryState {
+    TelemetryState {
+        cpu_pct: 0.0,
+        ram_pct: 0.0,
+        gpu_pct: 0.0,
+        gpu_temp_c: 0.0,
+        cpu_temp_c: 0.0,
+        net_down_mbps: 0.0,
+        net_up_mbps: 0.0,
+        gpu_available: false,
+        temp_available: false,
+        smooth_cpu: 0.0,
+        smooth_ram: 0.0,
+        smooth_gpu: 0.0,
+        smooth_temp_c: 0.0,
+        thermal_level: .Cool,
+        initialized: false,
+    }
+}
+
+pub fn MediaState.default() -> MediaState {
+    MediaState {
+        has_session: false,
+        is_playing: false,
+        mic_muted: false,
+        volume_pct: 50u8,
+        progress: 0.0,
+    }
+}
+
+pub fn AiLimitsState.default(preset: bloodshard_core.motion.MotionPreset) -> AiLimitsState {
+    AiLimitsState {
+        available: false,
+        usage_fraction: 0.0,
+        remaining_mins: 0u32,
+        ring_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+    }
+}
+
+pub fn StudioState.default(preset: bloodshard_core.motion.MotionPreset) -> StudioState {
+    StudioState {
+        open: false,
+        active_tab: 0u32,
+        open_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+    }
+}
+
+pub fn AudioReactiveState.default() -> AudioReactiveState {
+    AudioReactiveState {
+        master_vol: 0.5,
+        audio_peak: 0.0,
+        mic_muted: false,
+        solo_comms_active: false,
+        device_count: 0u8,
+        session_count: 0u8,
+        bars: [0.0f64, 0.0, 0.0, 0.0, 0.0],
+        rim_glow: 0.0,
+        phase: 0.0,
+        reactive_active: false,
+    }
+}
+
+pub fn NetworkTelemetryState.default() -> NetworkTelemetryState {
+    NetworkTelemetryState {
+        ping_ms: -1.0,
+        down_mbps: 0.0,
+        up_mbps: 0.0,
+        online: false,
+        sparkline: [],
+        thermal_phase: 0.0,
+        thermal_pulse: 0.0,
+    }
+}
+
+pub fn PillEventState.default(preset: bloodshard_core.motion.MotionPreset) -> PillEventState {
+    PillEventState {
+        active: false,
+        kind: 0u8,
+        accent_r: 225u8,
+        accent_g: 29u8,
+        accent_b: 72u8,
+        remaining_secs: 0.0,
+        expand_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+    }
+}
+
+/// Fast pure-Blood sine approximation accurate to < 0.001 over all angles (radians).
+priv fn sin_approx(radians: f64) -> f64 {
+    let pi = 3.141592653589793
+    let two_pi = 6.283185307179586
+    let x = radians
+    // Wrap into [-pi, pi]
+    let k = (x / two_pi).to_i64().to_f64()
+    x = x - (k * two_pi)
+    if x > pi {
+        x = x - two_pi
+    } else if x < -pi {
+        x = x + two_pi
+    }
+    let ax = bloodshard_core.motion.abs_f64(x)
+    // Parabolic sine approximation with quadratic refinement (max error < 0.0011)
+    let b = 4.0 / pi
+    let c = -4.0 / (pi * pi)
+    let y = b * x + c * x * ax
+    0.225 * (y * bloodshard_core.motion.abs_f64(y) - y) + y
+}
+
+priv fn build_palette(cfg: bloodshard_core.config.Config, wall_r: u8, wall_g: u8, wall_b: u8) -> bloodshard_core.shapes.GlassPalette {
+    bloodshard_core.shapes.palette_from_options(bloodshard_core.shapes.PaletteOptions {
+        wall_r,
+        wall_g,
+        wall_b,
+        theme: cfg.theme,
+        glass_opacity: cfg.glass_opacity,
+        wallpaper_tint_strength: cfg.wallpaper_tint_strength,
+        border_glow: cfg.border_glow,
+        accent_r: cfg.accent_r,
+        accent_g: cfg.accent_g,
+        accent_b: cfg.accent_b,
+        use_wallpaper_accent: cfg.use_wallpaper_accent,
+    })
+}
+
+pub fn ShellState.new() -> ShellState {
+    let cfg = bloodshard_core.config.Config.default()
+    let scr = bloodshard_core.layout.ScreenMetrics.default()
+    let wall_r = 28u8
+    let wall_g = 34u8
+    let wall_b = 52u8
+    let pal = build_palette(cfg, wall_r, wall_g, wall_b)
+    let preset = cfg.effective_motion()
+    let empty_f64: Vec<f64> = []
+    let initial_layout = bloodshard_core.layout.compute_layout_v2(
+        scr,
+        cfg,
+        0u64,
+        false,
+        empty_f64.view_of(),
+        empty_f64.view_of(),
+        bloodshard_core.layout.ShardHoverFactors.idle(),
+    )
+
+    let snap_en = cfg.edit_mode_snap
+    let snap_px = cfg.edit_mode_snap_px
+
+    ShellState {
+        config: cfg,
+        screen: scr,
+        wallpaper_r: wall_r,
+        wallpaper_g: wall_g,
+        wallpaper_b: wall_b,
+        palette: pal,
+        clock_hour: 12u32,
+        clock_minute: 0u32,
+        clock_second: 0u32,
+        clock_weekday: 0u32,
+        clock_day: 1u32,
+        clock_month: 1u32,
+        media: MediaState.default(),
+        telemetry: TelemetryState.default(),
+        ai_limits: AiLimitsState.default(preset),
+        audio: AudioReactiveState.default(),
+        network: NetworkTelemetryState.default(),
+        pill_event: PillEventState.default(preset),
+        dock_apps: [],
+        launcher: bloodshard_core.launcher.LauncherState.new(preset),
+        studio: StudioState.default(preset),
+        edit_mode: bloodshard_core.edit_mode.EditModeState.new(snap_en, snap_px),
+        game_state: GameFocusState { is_game_focused: false, is_fullscreen: false },
+        home_open: false,
+        home_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        search_hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        pill_hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        telemetry_hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        ai_hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        tray_hover_spring: bloodshard_core.motion.Spring.new(0.0, preset),
+        tray_visible: false,
+        tray_width_dip: 52.0,
+        bar_visibility_spring: bloodshard_core.motion.Spring.new(1.0, preset),
+        fullscreen_hidden: false,
+        pointer_x: 0.0,
+        pointer_y: 0.0,
+        pointer_inside: false,
+        hovered: .None,
+        pressed: .None,
+        layout: initial_layout,
+        pending_actions: [],
+    }
+}
+
+priv fn recompute_palette(mut s: ShellState) {
+    s.palette = build_palette(s.config, s.wallpaper_r, s.wallpaper_g, s.wallpaper_b)
+    s.palette.ai_ring_fill = bloodshard_core.shapes.ai_usage_color(
+        s.ai_limits.ring_spring.position,
+        s.config.theme,
+    )
+}
+
+priv fn sync_motion_presets(mut s: ShellState) {
+    let p = s.config.effective_motion()
+    let cs = if s.config.reduced_motion { 0.0 } else { s.config.custom_stiffness }
+    let cd = if s.config.reduced_motion { 0.0 } else { s.config.custom_damping }
+    s.home_spring.set_tuned(p, cs, cd)
+    s.search_hover_spring.set_tuned(p, cs, cd)
+    s.pill_hover_spring.set_tuned(p, cs, cd)
+    s.telemetry_hover_spring.set_tuned(p, cs, cd)
+    s.ai_hover_spring.set_tuned(p, cs, cd)
+    s.tray_hover_spring.set_tuned(p, cs, cd)
+    s.bar_visibility_spring.set_tuned(p, cs, cd)
+    s.ai_limits.ring_spring.set_tuned(p, cs, cd)
+    let mp = p.morph_params()
+    s.launcher.open_spring.stiffness = if cs > 0.0 {
+        bloodshard_core.motion.clamp_f64(cs, 40.0, 1200.0)
+    } else {
+        mp.stiffness
+    }
+    s.launcher.open_spring.damping = if cd > 0.0 {
+        bloodshard_core.motion.clamp_f64(cd, 5.0, 100.0)
+    } else {
+        mp.damping
+    }
+    s.studio.open_spring.set_tuned(p, cs, cd)
+    s.pill_event.expand_spring.set_tuned(p, cs, cd)
+    for app in mut s.dock_apps {
+        app.hover_spring.set_tuned(p, cs, cd)
+        app.press_spring.set_tuned(p, cs, cd)
+    }
+}
+
+/// Applies Edit Mode custom shard positions onto `s.layout` while keeping dock items synced.
+priv fn apply_edit_overrides_to_layout(mut s: ShellState) {
+    // 0: App Dock
+    if s.edit_mode.overrides[0].has_custom_pos && s.layout.dock_visible {
+        let ov = s.edit_mode.overrides[0]
+        let dx = ov.x - s.layout.dock_rect.x
+        let dy = ov.y - s.layout.dock_rect.y
+        s.layout.dock_rect.x = ov.x
+        s.layout.dock_rect.y = ov.y
+        for item in mut s.layout.dock_base_items {
+            item.x = item.x + dx
+            item.y = item.y + dy
+        }
+        for item in mut s.layout.dock_items {
+            item.x = item.x + dx
+            item.y = item.y + dy
+        }
+    }
+    // 1: Pill
+    if s.edit_mode.overrides[1].has_custom_pos && s.layout.pill_visible {
+        s.layout.pill_rect.x = s.edit_mode.overrides[1].x
+        s.layout.pill_rect.y = s.edit_mode.overrides[1].y
+    }
+    // 2: Telemetry
+    if s.edit_mode.overrides[2].has_custom_pos && s.layout.telemetry_visible {
+        s.layout.telemetry_rect.x = s.edit_mode.overrides[2].x
+        s.layout.telemetry_rect.y = s.edit_mode.overrides[2].y
+    }
+    // 3: AI Limits
+    if s.edit_mode.overrides[3].has_custom_pos && s.layout.ai_visible {
+        s.layout.ai_rect.x = s.edit_mode.overrides[3].x
+        s.layout.ai_rect.y = s.edit_mode.overrides[3].y
+    }
+    // 5: Search
+    if s.edit_mode.overrides[5].has_custom_pos && s.layout.search_visible {
+        s.layout.search_rect.x = s.edit_mode.overrides[5].x
+        s.layout.search_rect.y = s.edit_mode.overrides[5].y
+    }
+    // 6: System Tray
+    if s.edit_mode.overrides.len() > 6u64 && s.edit_mode.overrides[6].has_custom_pos && s.layout.tray_visible {
+        s.layout.tray_rect.x = s.edit_mode.overrides[6].x
+        s.layout.tray_rect.y = s.edit_mode.overrides[6].y
+    }
+}
+
+/// Returns the 7 shard rects indexed by `BS_SHARD_*` (0..6) for Edit Mode snapping & nudging.
+pub fn ShellState.shard_rects_snapshot(s: ShellState) -> Vec<bloodshard_core.layout.Rect> {
+    let r: Vec<bloodshard_core.layout.Rect> = []
+    r.push(if s.layout.dock_visible { s.layout.dock_rect } else { bloodshard_core.layout.Rect.zero() })
+    r.push(if s.layout.pill_visible { s.layout.pill_rect } else { bloodshard_core.layout.Rect.zero() })
+    r.push(if s.layout.telemetry_visible { s.layout.telemetry_rect } else { bloodshard_core.layout.Rect.zero() })
+    r.push(if s.layout.ai_visible { s.layout.ai_rect } else { bloodshard_core.layout.Rect.zero() })
+    r.push(bloodshard_core.layout.Rect.zero())
+    r.push(if s.layout.search_visible { s.layout.search_rect } else { bloodshard_core.layout.Rect.zero() })
+    r.push(if s.layout.tray_visible { s.layout.tray_rect } else { bloodshard_core.layout.Rect.zero() })
+    r
+}
+
+pub fn ShellState.set_tray_state(mut s: ShellState, visible: bool, width_dip: f64) {
+    s.tray_visible = visible
+    s.tray_width_dip = bloodshard_core.motion.clamp_f64(width_dip, 42.0, 260.0)
+    s.rebuild_layout()
+}
+
+pub fn ShellState.rebuild_layout(mut s: ShellState) {
+    let hovers: Vec<f64> = []
+    let presses: Vec<f64> = []
+    for i in 0..s.dock_apps.len() {
+        hovers.push(s.dock_apps[i].hover_spring.position)
+        presses.push(s.dock_apps[i].press_spring.position)
+    }
+    let factors = bloodshard_core.layout.ShardHoverFactors {
+        search_hover: s.search_hover_spring.position,
+        pill_hover: s.pill_hover_spring.position,
+        telemetry_hover: s.telemetry_hover_spring.position,
+        ai_hover: s.ai_hover_spring.position,
+        tray_hover: s.tray_hover_spring.position,
+        home_open: s.home_spring.position,
+        bar_visibility: s.bar_visibility_spring.position,
+    }
+    s.layout = bloodshard_core.layout.compute_layout_v3(
+        s.screen,
+        s.config,
+        s.dock_apps.len(),
+        s.media.has_session,
+        if s.tray_visible { s.tray_width_dip } else { 0.0 },
+        hovers.view_of(),
+        presses.view_of(),
+        factors,
+    )
+    apply_edit_overrides_to_layout(mut s)
+}
+
+priv fn refresh_fullscreen_visibility(mut s: ShellState) {
+    let any_fs = s.screen.fullscreen_active || s.game_state.is_fullscreen
+    let should_hide = s.config.auto_hide_fullscreen && any_fs
+    s.set_fullscreen_hidden(should_hide)
+}
+
+pub fn ShellState.set_config(mut s: ShellState, move cfg: bloodshard_core.config.Config) {
+    let valid = cfg
+    valid.validate()
+    s.config = valid
+    s.edit_mode.set_snap_config(s.config.edit_mode_snap, s.config.edit_mode_snap_px)
+    sync_motion_presets(mut s)
+    refresh_fullscreen_visibility(mut s)
+    recompute_palette(mut s)
+    s.rebuild_layout()
+}
+
+pub fn ShellState.reset_config(mut s: ShellState) {
+    s.set_config(bloodshard_core.config.Config.default())
+}
+
+pub fn ShellState.set_wallpaper_rgb(mut s: ShellState, r: u8, g: u8, b: u8) {
+    s.wallpaper_r = r
+    s.wallpaper_g = g
+    s.wallpaper_b = b
+    recompute_palette(mut s)
+}
+
+pub fn ShellState.set_screen_metrics(mut s: ShellState, move metrics: bloodshard_core.layout.ScreenMetrics) {
+    s.screen = metrics
+    refresh_fullscreen_visibility(mut s)
+    s.rebuild_layout()
+}
+
+pub fn ShellState.set_game_state(mut s: ShellState, state: GameFocusState) {
+    s.game_state = state
+    refresh_fullscreen_visibility(mut s)
+}
+
+/// Returns true whenever the global Search Anything hotkey must be suppressed
+/// so games are NEVER interrupted.
+pub fn ShellState.should_suppress_hotkey(s: ShellState) -> bool {
+    if !s.config.suppress_hotkey_in_game {
+        return false
+    }
+    s.game_state.is_game_focused || s.game_state.is_fullscreen || s.screen.fullscreen_active
+}
+
+pub fn ShellState.set_studio_open(mut s: ShellState, open: bool) {
+    s.studio.open = open
+    s.studio.open_spring.set_target(if open { 1.0 } else { 0.0 })
+    if open && !s.config.reduced_motion {
+        s.studio.open_spring.impulse(1.6)
+    }
+}
+
+pub fn ShellState.set_studio_tab(mut s: ShellState, tab: u32) {
+    s.studio.active_tab = if tab < 6u32 { tab } else { 0u32 }
+}
+
+pub fn ShellState.set_launcher_open(mut s: ShellState, open: bool) {
+    s.launcher.set_open(open)
+    if s.config.search_morph_anim == 2u8 || s.config.reduced_motion {
+        s.launcher.open_spring.snap(if open { 1.0 } else { 0.0 })
+    }
+}
+
+pub fn ShellState.set_audio_state(mut s: ShellState, input: AudioInput) {
+    s.audio.master_vol = bloodshard_core.motion.clamp_f64(input.master_vol, 0.0, 1.0)
+    s.audio.audio_peak = bloodshard_core.motion.clamp_f64(input.audio_peak, 0.0, 1.0)
+    s.audio.mic_muted = input.mic_muted
+    s.media.mic_muted = input.mic_muted
+    s.audio.solo_comms_active = input.solo_comms_active
+    s.audio.device_count = input.device_count
+    s.audio.session_count = input.session_count
+    s.audio.reactive_active = s.config.audio_reactive_pill && s.audio.audio_peak > 0.008
+}
+
+pub fn ShellState.set_network_stats(
+    mut s: ShellState,
+    ping_ms: f64,
+    down_mbps: f64,
+    up_mbps: f64,
+    online: bool,
+) {
+    s.network.online = online
+    s.network.ping_ms = if online && ping_ms >= 0.0 { ping_ms } else { -1.0 }
+    s.network.down_mbps = if down_mbps > 0.0 { down_mbps } else { 0.0 }
+    s.network.up_mbps = if up_mbps > 0.0 { up_mbps } else { 0.0 }
+    if online && ping_ms >= 0.0 {
+        if s.network.sparkline.len() >= MAX_SPARKLINE_LEN {
+            let shifted: Vec<f64> = []
+            for i in 1..s.network.sparkline.len() {
+                shifted.push(s.network.sparkline[i])
+            }
+            shifted.push(ping_ms)
+            s.network.sparkline = shifted
+        } else {
+            s.network.sparkline.push(ping_ms)
+        }
+    }
+}
+
+pub fn ShellState.pill_push_event(mut s: ShellState, kind: u8, ttl_secs: f64, r: u8, g: u8, b: u8) {
+    if kind == 0u8 {
+        s.pill_clear_event()
+        return
+    }
+    s.pill_event.active = true
+    s.pill_event.kind = kind
+    s.pill_event.accent_r = r
+    s.pill_event.accent_g = g
+    s.pill_event.accent_b = b
+    s.pill_event.remaining_secs = bloodshard_core.motion.clamp_f64(ttl_secs, 1.0, 60.0)
+    s.pill_event.expand_spring.set_target(1.0)
+    if !s.config.reduced_motion {
+        s.pill_event.expand_spring.impulse(1.4)
+    }
+}
+
+pub fn ShellState.pill_clear_event(mut s: ShellState) {
+    s.pill_event.active = false
+    s.pill_event.remaining_secs = 0.0
+    s.pill_event.expand_spring.set_target(0.0)
+}
+
+pub fn ShellState.set_clock(
+    mut s: ShellState,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    weekday: u32,
+    day: u32,
+    month: u32,
+) {
+    s.clock_hour = if hour < 24u32 { hour } else { 0u32 }
+    s.clock_minute = if minute < 60u32 { minute } else { 0u32 }
+    s.clock_second = if second < 60u32 { second } else { 0u32 }
+    s.clock_weekday = weekday
+    s.clock_day = day
+    s.clock_month = month
+}
+
+pub fn ShellState.set_media_state(mut s: ShellState, media: MediaState) {
+    let changed = s.media.has_session != media.has_session
+    s.media = MediaState {
+        has_session: media.has_session,
+        is_playing: media.has_session && media.is_playing,
+        mic_muted: media.mic_muted,
+        volume_pct: if media.volume_pct <= 100u8 { media.volume_pct } else { 100u8 },
+        progress: bloodshard_core.motion.clamp_f64(media.progress, 0.0, 1.0),
+    }
+    if changed {
+        s.rebuild_layout()
+    }
+}
+
+pub fn ShellState.set_media(mut s: ShellState, playback: MediaPlayback) {
+    let next = MediaState {
+        has_session: !(playback is .Idle),
+        is_playing: playback is .Playing,
+        mic_muted: s.media.mic_muted,
+        volume_pct: s.media.volume_pct,
+        progress: s.media.progress,
+    }
+    s.set_media_state(next)
+}
+
+pub fn ShellState.set_telemetry(
+    mut s: ShellState,
+    cpu_pct: f64,
+    ram_pct: f64,
+    gpu_pct: f64,
+    gpu_temp_c: f64,
+    cpu_temp_c: f64,
+) {
+    let sample = TelemetrySample {
+        cpu_pct,
+        ram_pct,
+        gpu_pct,
+        cpu_temp_c,
+        gpu_temp_c,
+        net_down_mbps: 0.0,
+        net_up_mbps: 0.0,
+        gpu_available: gpu_pct >= 0.0,
+        temp_available: gpu_temp_c >= 0.0 || cpu_temp_c >= 0.0,
+    }
+    s.set_telemetry_sample(sample)
+}
+
+/// Full telemetry feed matching `BsTelemetryIn`.
+pub fn ShellState.set_telemetry_sample(mut s: ShellState, sample: TelemetrySample) {
+    s.telemetry.cpu_pct = bloodshard_core.motion.clamp_f64(sample.cpu_pct, 0.0, 100.0)
+    s.telemetry.ram_pct = bloodshard_core.motion.clamp_f64(sample.ram_pct, 0.0, 100.0)
+    s.telemetry.gpu_available = sample.gpu_available
+    s.telemetry.gpu_pct = if sample.gpu_available {
+        bloodshard_core.motion.clamp_f64(sample.gpu_pct, 0.0, 100.0)
+    } else {
+        0.0
+    }
+    s.telemetry.temp_available = sample.temp_available
+    s.telemetry.cpu_temp_c = if sample.cpu_temp_c >= 0.0 {
+        bloodshard_core.motion.clamp_f64(sample.cpu_temp_c, 0.0, 125.0)
+    } else {
+        0.0
+    }
+    s.telemetry.gpu_temp_c = if sample.gpu_temp_c >= 0.0 {
+        bloodshard_core.motion.clamp_f64(sample.gpu_temp_c, 0.0, 125.0)
+    } else {
+        0.0
+    }
+    s.telemetry.net_down_mbps = if sample.net_down_mbps > 0.0 { sample.net_down_mbps } else { 0.0 }
+    s.telemetry.net_up_mbps = if sample.net_up_mbps > 0.0 { sample.net_up_mbps } else { 0.0 }
+
+    let peak_temp = if s.telemetry.gpu_temp_c > s.telemetry.cpu_temp_c {
+        s.telemetry.gpu_temp_c
+    } else {
+        s.telemetry.cpu_temp_c
+    }
+    s.telemetry.thermal_level = if sample.temp_available {
+        bloodshard_core.shapes.thermal_level_custom(peak_temp, s.config.temp_warn_c, s.config.temp_crit_c)
+    } else {
+        .Cool
+    }
+
+    if !s.telemetry.initialized {
+        s.telemetry.initialized = true
+        s.telemetry.smooth_cpu = s.telemetry.cpu_pct
+        s.telemetry.smooth_ram = s.telemetry.ram_pct
+        s.telemetry.smooth_gpu = s.telemetry.gpu_pct
+        s.telemetry.smooth_temp_c = peak_temp
+    }
+}
+
+pub fn ShellState.set_ai_limits(mut s: ShellState, available: bool, usage_fraction: f64, remaining_mins: u32) {
+    s.ai_limits.available = available
+    let clamped = bloodshard_core.motion.clamp_f64(usage_fraction, 0.0, 1.0)
+    s.ai_limits.usage_fraction = clamped
+    s.ai_limits.remaining_mins = remaining_mins
+    s.ai_limits.ring_spring.set_target(if available { clamped } else { 0.0 })
+    recompute_palette(mut s)
+}
+
+pub fn ShellState.set_fullscreen_hidden(mut s: ShellState, hidden: bool) {
+    s.fullscreen_hidden = hidden
+    s.bar_visibility_spring.set_target(if hidden { 0.0 } else { 1.0 })
+    if hidden {
+        if s.home_open {
+            s.home_open = false
+            s.home_spring.set_target(0.0)
+        }
+        if s.launcher.open {
+            s.launcher.set_open(false)
+        }
+    }
+}
+
+/// Resizes the dock item list while preserving spring momentum on existing slots.
+pub fn ShellState.set_app_count(mut s: ShellState, count: u64) {
+    let capped = if count > MAX_DOCK_ITEMS { MAX_DOCK_ITEMS } else { count }
+    let preset = s.config.effective_motion()
+    let cs = if s.config.reduced_motion { 0.0 } else { s.config.custom_stiffness }
+    let cd = if s.config.reduced_motion { 0.0 } else { s.config.custom_damping }
+    let empty_flags = AppFlags { is_running: false, is_active: false, is_pinned: false, has_alert: false }
+    while s.dock_apps.len() < capped {
+        let slot = DockAppSlot.new(0u64, empty_flags, preset)
+        slot.hover_spring.set_tuned(preset, cs, cd)
+        slot.press_spring.set_tuned(preset, cs, cd)
+        s.dock_apps.push(move slot)
+    }
+    if s.dock_apps.len() > capped {
+        s.dock_apps.truncate(capped)
+    }
+    s.rebuild_layout()
+}
+
+/// Updates metadata for dock slot `index` without resetting hover/press springs.
+pub fn ShellState.set_app_item(
+    mut s: ShellState,
+    index: u64,
+    app_id: u64,
+    flags: AppFlags,
+) {
+    if index >= s.dock_apps.len() {
+        return
+    }
+    s.dock_apps[index].app_id = app_id
+    s.dock_apps[index].is_running = flags.is_running
+    s.dock_apps[index].is_active = flags.is_active
+    s.dock_apps[index].is_pinned = flags.is_pinned
+    s.dock_apps[index].has_alert = flags.has_alert
+}
+
+priv fn push_action(mut s: ShellState, action: HostAction) {
+    if s.pending_actions.len() < 16u64 {
+        s.pending_actions.push(action)
+    }
+}
+
+priv fn update_hover_targets(mut s: ShellState) {
+    let target = s.hovered
+    for i in 0..s.dock_apps.len() {
+        let is_hovered = match target {
+            .DockItem { index } => index.to_u64() == i,
+            _ => false,
+        }
+        s.dock_apps[i].hover_spring.set_target(if is_hovered { 1.0 } else { 0.0 })
+    }
+
+    s.search_hover_spring.set_target(if target is .Search { 1.0 } else { 0.0 })
+    s.pill_hover_spring.set_target(if target is .Pill { 1.0 } else { 0.0 })
+    s.telemetry_hover_spring.set_target(if target is .Telemetry { 1.0 } else { 0.0 })
+    s.ai_hover_spring.set_target(if target is .AiLimits { 1.0 } else { 0.0 })
+    s.tray_hover_spring.set_target(if target is .Tray { 1.0 } else { 0.0 })
+}
+
+priv fn clear_press_springs(mut s: ShellState) {
+    for app in mut s.dock_apps {
+        app.press_spring.set_target(0.0)
+    }
+}
+
+pub fn ShellState.on_pointer_move(mut s: ShellState, px: f64, py: f64) {
+    s.pointer_x = px
+    s.pointer_y = py
+    s.pointer_inside = true
+    let next_hover = bloodshard_core.layout.hit_test(s.layout, px, py)
+    if next_hover != s.hovered {
+        s.hovered = next_hover
+        update_hover_targets(mut s)
+    }
+}
+
+pub fn ShellState.on_pointer_leave(mut s: ShellState) {
+    s.pointer_inside = false
+    s.hovered = .None
+    s.pressed = .None
+    update_hover_targets(mut s)
+    clear_press_springs(mut s)
+}
+
+pub fn ShellState.on_pointer_down(mut s: ShellState, px: f64, py: f64) {
+    s.on_pointer_move(px, py)
+    let hit = bloodshard_core.layout.hit_test(s.layout, px, py)
+    s.pressed = hit
+    clear_press_springs(mut s)
+    if hit is .DockItem { index } {
+        let idx = index.to_u64()
+        if idx < s.dock_apps.len() {
+            s.dock_apps[idx].press_spring.set_target(1.0)
+            s.dock_apps[idx].press_spring.impulse(3.5)
+        }
+    }
+}
+
+pub fn ShellState.toggle_pill(mut s: ShellState) {
+    s.home_open = !s.home_open
+    s.home_spring.set_target(if s.home_open { 1.0 } else { 0.0 })
+    if s.home_open && !s.config.reduced_motion {
+        s.home_spring.impulse(1.8)
+    }
+}
+
+pub fn ShellState.cycle_theme(mut s: ShellState) {
+    s.config.theme = s.config.theme.toggle()
+    recompute_palette(mut s)
+    push_action(mut s, .SaveConfig)
+}
+
+pub fn ShellState.cycle_motion(mut s: ShellState) {
+    s.config.motion = s.config.motion.next()
+    sync_motion_presets(mut s)
+    push_action(mut s, .SaveConfig)
+}
+
+pub fn ShellState.on_pointer_up(mut s: ShellState, px: f64, py: f64) {
+    s.on_pointer_move(px, py)
+    let released = bloodshard_core.layout.hit_test(s.layout, px, py)
+    let started = s.pressed
+    s.pressed = .None
+    clear_press_springs(mut s)
+
+    if released != started {
+        return
+    }
+
+    match released {
+        .None => {
+            if s.home_open {
+                s.toggle_pill()
+            }
+        },
+        .Search => {
+            if !s.config.reduced_motion {
+                s.search_hover_spring.impulse(2.2)
+            }
+            push_action(mut s, .OpenLauncher)
+        },
+        .DockItem { index } => {
+            let idx = index.to_u64()
+            if idx < s.dock_apps.len() {
+                let app_id = s.dock_apps[idx].app_id
+                let running = s.dock_apps[idx].is_running
+                if !s.config.reduced_motion {
+                    s.dock_apps[idx].hover_spring.impulse(2.5)
+                }
+                if running {
+                    push_action(mut s, .FocusApp { app_id })
+                } else {
+                    push_action(mut s, .LaunchApp { app_id })
+                }
+            }
+        },
+        .Pill => {
+            s.toggle_pill()
+        },
+        .Telemetry => {
+            if !s.home_open {
+                s.toggle_pill()
+            }
+        },
+        .Tray => {
+            if !s.config.reduced_motion {
+                s.tray_hover_spring.impulse(1.8)
+            }
+        },
+        .AiLimits => {
+            if !s.config.reduced_motion {
+                s.ai_hover_spring.impulse(2.0)
+            }
+            // Open in-app AI Limits popover / Studio Shards tab (tab_hint = 3 = BS_SHARD_AI / BS_STUDIO_TAB_SHARDS).
+            // Never shell out to external editor / VS Code!
+            push_action(mut s, .OpenStudio { tab_hint: 3u64 })
+        },
+        .HomeAction { index } => {
+            match index {
+                0u32 => push_action(mut s, .MediaPrev),
+                1u32 => {
+                    s.media.is_playing = !s.media.is_playing
+                    push_action(mut s, .MediaPlayPause)
+                },
+                2u32 => push_action(mut s, .MediaNext),
+                3u32 => s.cycle_theme(),
+                4u32 => s.cycle_motion(),
+                5u32 => push_action(mut s, .OpenConfig),
+                6u32 => push_action(mut s, .Quit),
+                7u32 => {
+                    if s.home_open {
+                        s.toggle_pill()
+                    }
+                    push_action(mut s, .OpenStudio { tab_hint: 0u64 })
+                },
+                _ => {},
+            }
+        },
+    }
+}
+
+/// Pops the oldest pending host action (FIFO), or returns `HostAction.None` if empty.
+pub fn ShellState.pop_action(mut s: ShellState) -> HostAction {
+    if s.pending_actions.is_empty() {
+        return .None
+    }
+    let first = s.pending_actions[0]
+    let next: Vec<HostAction> = []
+    for i in 1..s.pending_actions.len() {
+        next.push(s.pending_actions[i])
+    }
+    s.pending_actions = next
+    first
+}
+
+priv fn audio_bars_moving(a: AudioReactiveState) -> bool {
+    if a.reactive_active || a.rim_glow > 0.004 {
+        return true
+    }
+    for i in 0..5 {
+        if a.bars[i] > 0.004 {
+            return true
+        }
+    }
+    false
+}
+
+/// Returns true iff any spring, live audio reactive bar, thermal breathing glow,
+/// or pill banner countdown is active (host sleeps at 0% CPU when false).
+pub fn ShellState.is_animating(s: ShellState) -> bool {
+    if !s.home_spring.is_settled() { return true }
+    if !s.search_hover_spring.is_settled() { return true }
+    if !s.pill_hover_spring.is_settled() { return true }
+    if !s.telemetry_hover_spring.is_settled() { return true }
+    if !s.ai_hover_spring.is_settled() { return true }
+    if !s.tray_hover_spring.is_settled() { return true }
+    if !s.bar_visibility_spring.is_settled() { return true }
+    if !s.ai_limits.ring_spring.is_settled() { return true }
+    if !s.launcher.open_spring.is_settled() { return true }
+    if !s.studio.open_spring.is_settled() { return true }
+    if s.pill_event.active || !s.pill_event.expand_spring.is_settled() { return true }
+    if audio_bars_moving(s.audio) { return true }
+    if s.network.thermal_pulse > 0.001 { return true }
+    for app in s.dock_apps {
+        if !app.hover_spring.is_settled() || !app.press_spring.is_settled() {
+            return true
+        }
+    }
+    false
+}
+
+/// Advances all spring animations, audio-reactive bars, thermal breathing glow,
+/// pill live event TTL, and telemetry smoothing by `dt` seconds.
+pub fn ShellState.tick(mut s: ShellState, dt: f64) {
+    if dt <= 0.0 {
+        return
+    }
+    let clamped_dt = if dt > 0.1 { 0.1 } else { dt }
+
+    s.home_spring.step(clamped_dt)
+    s.search_hover_spring.step(clamped_dt)
+    s.pill_hover_spring.step(clamped_dt)
+    s.telemetry_hover_spring.step(clamped_dt)
+    s.ai_hover_spring.step(clamped_dt)
+    s.tray_hover_spring.step(clamped_dt)
+    s.bar_visibility_spring.step(clamped_dt)
+    s.ai_limits.ring_spring.step(clamped_dt)
+    s.launcher.open_spring.step(clamped_dt)
+    s.studio.open_spring.step(clamped_dt)
+
+    // Dynamic Pill live event TTL countdown & expand spring
+    if s.pill_event.active {
+        s.pill_event.remaining_secs = s.pill_event.remaining_secs - clamped_dt
+        if s.pill_event.remaining_secs <= 0.0 {
+            s.pill_clear_event()
+        }
+    }
+    s.pill_event.expand_spring.step(clamped_dt)
+
+    for app in mut s.dock_apps {
+        app.hover_spring.step(clamped_dt)
+        app.press_spring.step(clamped_dt)
+    }
+
+    // Real audio-reactive 5-bar equalizer & rim glow driven by WASAPI peak
+    let audio_active = s.config.audio_reactive_pill && s.audio.audio_peak > 0.008 && !s.config.reduced_motion
+    s.audio.reactive_active = audio_active
+    let bar_weights = [0.62f64, 0.86, 1.0, 0.84, 0.58]
+    let bar_offsets = [0.0f64, 1.35, 2.7, 4.05, 5.4]
+    if audio_active {
+        s.audio.phase = s.audio.phase + clamped_dt * 10.5
+        let attack = bloodshard_core.motion.clamp_f64(clamped_dt * 22.0, 0.0, 1.0)
+        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 9.0, 0.0, 1.0)
+        for i in 0..5 {
+            let wave = 0.65 + 0.35 * sin_approx(s.audio.phase + bar_offsets[i])
+            let target = bloodshard_core.motion.clamp_f64(s.audio.audio_peak * bar_weights[i] * wave * 1.25, 0.05, 1.0)
+            let rate = if target > s.audio.bars[i] { attack } else { decay }
+            s.audio.bars[i] = bloodshard_core.motion.lerp_f64(s.audio.bars[i], target, rate)
+        }
+        let glow_target = bloodshard_core.motion.clamp_f64(s.audio.audio_peak * 1.15, 0.0, 1.0)
+        s.audio.rim_glow = bloodshard_core.motion.lerp_f64(s.audio.rim_glow, glow_target, attack)
+    } else {
+        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 14.0, 0.0, 1.0)
+        for i in 0..5 {
+            let next_v = bloodshard_core.motion.lerp_f64(s.audio.bars[i], 0.0, decay)
+            s.audio.bars[i] = if next_v < 0.004 || !s.config.audio_reactive_pill { 0.0 } else { next_v }
+        }
+        let next_g = bloodshard_core.motion.lerp_f64(s.audio.rim_glow, 0.0, decay)
+        s.audio.rim_glow = if next_g < 0.004 || !s.config.audio_reactive_pill { 0.0 } else { next_g }
+    }
+
+    // Telemetry smoothing & GPU thermal-breathing pulse
+    let alpha = bloodshard_core.motion.clamp_f64(clamped_dt * 8.0, 0.0, 1.0)
+    s.telemetry.smooth_cpu = bloodshard_core.motion.lerp_f64(s.telemetry.smooth_cpu, s.telemetry.cpu_pct, alpha)
+    s.telemetry.smooth_ram = bloodshard_core.motion.lerp_f64(s.telemetry.smooth_ram, s.telemetry.ram_pct, alpha)
+    s.telemetry.smooth_gpu = bloodshard_core.motion.lerp_f64(s.telemetry.smooth_gpu, s.telemetry.gpu_pct, alpha)
+    let peak_temp = if s.telemetry.gpu_temp_c > s.telemetry.cpu_temp_c {
+        s.telemetry.gpu_temp_c
+    } else {
+        s.telemetry.cpu_temp_c
+    }
+    s.telemetry.smooth_temp_c = bloodshard_core.motion.lerp_f64(s.telemetry.smooth_temp_c, peak_temp, alpha)
+    if s.telemetry.temp_available {
+        s.telemetry.thermal_level = bloodshard_core.shapes.thermal_level_custom(
+            peak_temp,
+            s.config.temp_warn_c,
+            s.config.temp_crit_c,
+        )
+    }
+
+    let thermal_hot = s.config.thermal_pulse_glow &&
+                      s.telemetry.temp_available &&
+                      peak_temp >= s.config.temp_warn_c &&
+                      !s.config.reduced_motion
+    if thermal_hot {
+        let span = if s.config.temp_crit_c > s.config.temp_warn_c {
+            s.config.temp_crit_c - s.config.temp_warn_c
+        } else {
+            10.0
+        }
+        let sev = bloodshard_core.motion.clamp_f64((peak_temp - s.config.temp_warn_c) / span, 0.25, 1.0)
+        let speed = 2.4 + (sev * 3.2)
+        s.network.thermal_phase = s.network.thermal_phase + (clamped_dt * speed)
+        let breath = 0.5 + 0.5 * sin_approx(s.network.thermal_phase)
+        s.network.thermal_pulse = bloodshard_core.motion.clamp_f64((0.25 + 0.75 * breath) * sev, 0.0, 1.0)
+    } else {
+        s.network.thermal_pulse = 0.0
+        s.network.thermal_phase = 0.0
+    }
+
+    s.palette.ai_ring_fill = bloodshard_core.shapes.ai_usage_color(
+        s.ai_limits.ring_spring.position,
+        s.config.theme,
+    )
+
+    s.rebuild_layout()
+}
+
+/// Returns the active thermal highlight color for the telemetry shard.
+pub fn ShellState.telemetry_thermal_color(s: ShellState) -> bloodshard_core.shapes.Color {
+    bloodshard_core.shapes.thermal_color_custom(
+        s.telemetry.smooth_temp_c,
+        s.config.temp_warn_c,
+        s.config.temp_crit_c,
+        s.config.theme,
+    )
+}
+
+/// Maps a utilization percentage [0..100] to a crisp status color.
+pub fn usage_pct_color(pct: f64, theme: bloodshard_core.shapes.ThemeMode) -> bloodshard_core.shapes.Color {
+    let ok = match theme {
+        .Dark => bloodshard_core.shapes.Color.rgb(52u8, 211u8, 153u8),
+        .Light => bloodshard_core.shapes.Color.rgb(5u8, 150u8, 105u8),
+    }
+    let warn = match theme {
+        .Dark => bloodshard_core.shapes.Color.rgb(251u8, 191u8, 36u8),
+        .Light => bloodshard_core.shapes.Color.rgb(217u8, 119u8, 6u8),
+    }
+    let crit = bloodshard_core.shapes.blood_accent(theme)
+    if pct < 70.0 {
+        ok
+    } else if pct < 90.0 {
+        ok.blend(warn, (pct - 70.0) / 20.0)
+    } else {
+        warn.blend(crit, (pct - 90.0) / 10.0)
+    }
+}
+
+/// Classifies AI quota ratio [0..1] into BS_ALERT_* (0..3).
+pub fn ai_alert_level(usage: f64) -> u32 {
+    if usage >= 0.95 {
+        3u32
+    } else if usage >= 0.85 {
+        2u32
+    } else if usage >= 0.65 {
+        1u32
+    } else {
+        0u32
+    }
+}

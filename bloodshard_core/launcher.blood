@@ -1,0 +1,1222 @@
+namespace bloodshard_core.launcher
+
+/// Maximum number of ranked results kept per query (matches BS_MAX_LAUNCHER_RESULTS).
+pub const MAX_LAUNCHER_RESULTS: u64 = 12u64
+
+/// Category tag for items indexed in the Search Anything launcher.
+@derive(Copy, Eq, Show)
+pub enum ItemCategory {
+    Game,
+    App,
+    Window,
+    Command,
+}
+
+/// Single searchable entry registered by the Windows host indexer.
+@derive(Show)
+pub struct LauncherItem {
+    pub id: u64
+    pub category: ItemCategory
+    pub pinned: bool
+    pub title: str
+    pub subtitle: str
+}
+
+/// Ranked search result returned to the host UI.
+@derive(Copy, Eq, Show)
+pub struct LauncherHit {
+    pub item_id: u64
+    pub score: i32
+    pub category: u32
+    pub pinned: bool
+    pub title_match_mask: u64
+}
+
+/// Live color swatch preview parsed from `#RRGGBB`, `#RGB`, or `rgb(r, g, b)` queries.
+@derive(Copy, Show)
+pub struct ColorPreview {
+    pub valid: bool
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub h: f64
+    pub s: f64
+    pub l: f64
+}
+
+/// Interpolated launcher glass rect during morph-out-of-Search-icon animation.
+@derive(Copy, Show)
+pub struct MorphRectResult {
+    pub rect: bloodshard_core.layout.Rect
+    pub radius: f64
+    pub alpha: f64
+}
+
+/// Complete Search Anything launcher state.
+@derive(Show)
+pub struct LauncherState {
+    pub items: Vec<LauncherItem>
+    pub query: str
+    pub category_filter: i32
+    pub open: bool
+    pub open_spring: bloodshard_core.motion.Spring
+    pub selected_index: u32
+    pub results: Vec<LauncherHit>
+    pub calc_preview: str
+    pub color_preview: ColorPreview
+    pub launch_counts: Map<u64, u32>
+    pub launch_recency: Map<u64, u64>
+    pub launch_seq: u64
+    pub origin_rect: bloodshard_core.layout.Rect
+    pub has_origin_rect: bool
+}
+
+pub fn ItemCategory.to_u32(cat: ItemCategory) -> u32 {
+    match cat {
+        .Game => 0u32,
+        .App => 1u32,
+        .Window => 2u32,
+        .Command => 3u32,
+    }
+}
+
+pub fn ItemCategory.from_u32(code: u32) -> ItemCategory {
+    match code {
+        0u32 => .Game,
+        1u32 => .App,
+        2u32 => .Window,
+        _ => .Command,
+    }
+}
+
+pub fn ColorPreview.empty() -> ColorPreview {
+    ColorPreview {
+        valid: false,
+        r: 0u8,
+        g: 0u8,
+        b: 0u8,
+        h: 0.0,
+        s: 0.0,
+        l: 0.0,
+    }
+}
+
+pub fn LauncherState.new(preset: bloodshard_core.motion.MotionPreset) -> LauncherState {
+    let mp = preset.morph_params()
+    LauncherState {
+        items: [],
+        query: "",
+        category_filter: -1i32,
+        open: false,
+        open_spring: bloodshard_core.motion.Spring.with_params(0.0, mp.stiffness, mp.damping),
+        selected_index: 0u32,
+        results: [],
+        calc_preview: "",
+        color_preview: ColorPreview.empty(),
+        launch_counts: Map.new(),
+        launch_recency: Map.new(),
+        launch_seq: 0u64,
+        origin_rect: bloodshard_core.layout.Rect.zero(),
+        has_origin_rect: false,
+    }
+}
+
+/// Records a launch of `item_id` to boost its frecency ranking on future searches.
+pub fn LauncherState.record_launch(mut s: LauncherState, item_id: u64) {
+    s.launch_seq = s.launch_seq + 1u64
+    let prev = s.launch_counts.get(item_id) ?? 0u32
+    let next = if prev < 1000u32 { prev + 1u32 } else { 1000u32 }
+    s.launch_counts.insert(item_id, next)
+    s.launch_recency.insert(item_id, s.launch_seq)
+}
+
+/// Stores the Search shard's screen/surface rect so the launcher morphs smoothly out of it.
+pub fn LauncherState.set_origin_rect(mut s: LauncherState, x: f64, y: f64, w: f64, h: f64) {
+    s.origin_rect = bloodshard_core.layout.Rect.new(x, y, w, h)
+    s.has_origin_rect = w > 1.0 && h > 1.0
+}
+
+/// Computes the interpolated glass overlay rect, corner radius, and alpha for the current spring frame.
+/// `anim_mode`: 0 = MorphFromIcon, 1 = CenterPop, 2 = Instant.
+pub fn LauncherState.compute_morph_rect(
+    s: LauncherState,
+    anim_mode: u8,
+    target: bloodshard_core.layout.Rect,
+) -> MorphRectResult {
+    if anim_mode == 2u8 {
+        return MorphRectResult {
+            rect: target,
+            radius: 20.0,
+            alpha: if s.open { 1.0 } else { 0.0 },
+        }
+    }
+
+    let t = bloodshard_core.motion.clamp_f64(s.open_spring.position, 0.0, 1.0)
+    let alpha = if t <= 0.005 {
+        0.0
+    } else {
+        bloodshard_core.motion.clamp_f64(t * 1.45, 0.0, 1.0)
+    }
+
+    if anim_mode == 0u8 && s.has_origin_rect {
+        let orig = s.origin_rect
+        let mx = bloodshard_core.motion.lerp_f64(orig.x, target.x, t)
+        let my = bloodshard_core.motion.lerp_f64(orig.y, target.y, t)
+        let mw = bloodshard_core.motion.lerp_f64(orig.w, target.w, t)
+        let mh = bloodshard_core.motion.lerp_f64(orig.h, target.h, t)
+        let safe_w = if mw > 16.0 { mw } else { 16.0 }
+        let safe_h = if mh > 16.0 { mh } else { 16.0 }
+        let orig_r = if orig.h * 0.5 < 24.0 { orig.h * 0.5 } else { 24.0 }
+        let rad = bloodshard_core.motion.lerp_f64(orig_r, 20.0, t)
+        return MorphRectResult {
+            rect: bloodshard_core.layout.Rect.new(mx, my, safe_w, safe_h),
+            radius: rad,
+            alpha,
+        }
+    }
+
+    // CenterPop (mode 1 or fallback when no origin rect is set)
+    let scale = bloodshard_core.motion.lerp_f64(0.92, 1.0, t)
+    let sw = target.w * scale
+    let sh = target.h * scale
+    let sx = target.center_x() - sw * 0.5
+    let sy = target.center_y() - sh * 0.5
+    MorphRectResult {
+        rect: bloodshard_core.layout.Rect.new(sx, sy, sw, sh),
+        radius: 20.0,
+        alpha,
+    }
+}
+
+priv fn frecency_boost(s: LauncherState, item_id: u64) -> i32 {
+    let count = s.launch_counts.get(item_id) ?? 0u32
+    if count == 0u32 {
+        return 0i32
+    }
+    let freq_pts = (count.to_i32() * 22i32)
+    let capped_freq = if freq_pts > 130i32 { 130i32 } else { freq_pts }
+    let last_seq = s.launch_recency.get(item_id) ?? 0u64
+    let recency_pts = if s.launch_seq >= last_seq {
+        let age = s.launch_seq - last_seq
+        if age < 10u64 {
+            (10u64 - age).to_i32() * 8i32
+        } else {
+            0i32
+        }
+    } else {
+        0i32
+    }
+    capped_freq + recency_pts
+}
+
+pub fn LauncherState.clear_items(mut s: LauncherState) {
+    s.items.clear()
+    s.results.clear()
+    s.selected_index = 0u32
+}
+
+pub fn LauncherState.add_item(
+    mut s: LauncherState,
+    id: u64,
+    category: ItemCategory,
+    pinned: bool,
+    move title: str,
+    move subtitle: str,
+) {
+    s.items.push(LauncherItem {
+        id,
+        category,
+        pinned,
+        title,
+        subtitle,
+    })
+}
+
+pub fn LauncherState.set_open(mut s: LauncherState, open: bool) {
+    s.open = open
+    s.open_spring.set_target(if open { 1.0 } else { 0.0 })
+    if open {
+        s.selected_index = 0u32
+        s.recompute()
+    }
+}
+
+pub fn LauncherState.set_category_filter(mut s: LauncherState, cat: i32) {
+    let clamped = if cat < 0i32 || cat > 3i32 { -1i32 } else { cat }
+    s.category_filter = clamped
+    s.selected_index = 0u32
+    s.recompute()
+}
+
+pub fn LauncherState.set_query(mut s: LauncherState, move query: str) {
+    s.query = query
+    s.selected_index = 0u32
+    s.recompute()
+}
+
+pub fn LauncherState.move_selection(mut s: LauncherState, delta: i32) {
+    let count = s.results.len()
+    if count == 0u64 {
+        s.selected_index = 0u32
+        return
+    }
+    let cur = s.selected_index.to_i64()
+    let n = count.to_i64()
+    let raw = cur + delta.to_i64()
+    let wrapped = ((raw % n) + n) % n
+    s.selected_index = wrapped.to_u32()
+}
+
+pub fn LauncherState.set_selection(mut s: LauncherState, index: u32) {
+    let count = s.results.len()
+    if count == 0u64 {
+        s.selected_index = 0u32
+    } else if index.to_u64() >= count {
+        s.selected_index = (count - 1u64).to_u32()
+    } else {
+        s.selected_index = index
+    }
+}
+
+// ============================================================================
+// Fuzzy Search & Ranking Engine
+// ============================================================================
+
+priv fn to_lower_ascii(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+priv fn is_upper_ascii(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8
+}
+
+priv fn is_lower_ascii(b: u8) -> bool {
+    b >= 97u8 && b <= 122u8
+}
+
+priv fn is_sep_byte(b: u8) -> bool {
+    b == 32u8 || b == 45u8 || b == 95u8 || b == 47u8 || b == 92u8 || b == 46u8 || b == 58u8
+}
+
+priv fn is_word_boundary(text: str, idx: u64) -> bool {
+    if idx == 0u64 {
+        return true
+    }
+    let prev = text.byte(idx - 1u64)
+    let curr = text.byte(idx)
+    is_sep_byte(prev) || (is_lower_ascii(prev) && is_upper_ascii(curr))
+}
+
+priv fn bit_for_index(idx: u64) -> u64 {
+    if idx >= 64u64 {
+        return 0u64
+    }
+    let mask = 1u64
+    for _ in 0..idx {
+        mask = mask * 2u64
+    }
+    mask
+}
+
+/// Checks if lowercase `needle` appears contiguously in `haystack`, returning start byte index.
+priv fn find_ci_substring(haystack: str, needle: str) -> Option<u64> {
+    let hlen = haystack.len()
+    let nlen = needle.len()
+    if nlen == 0u64 {
+        return .Some(0u64)
+    }
+    if nlen > hlen {
+        return .None
+    }
+    let limit = hlen - nlen
+    for start in 0..=limit {
+        let matched = for j in 0..nlen {
+            if to_lower_ascii(haystack.byte(start + j)) != to_lower_ascii(needle.byte(j)) {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched {
+            return .Some(start)
+        }
+    }
+    .None
+}
+
+@derive(Copy, Show)
+priv struct FuzzyMatch {
+    matched: bool
+    score: i32
+    mask: u64
+}
+
+/// Scores a case-insensitive subsequence match of `query` against `text`,
+/// rewarding exact matches, prefixes, contiguous runs, and word boundaries.
+priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
+    let qlen = query.len()
+    let tlen = text.len()
+    if qlen == 0u64 {
+        return FuzzyMatch { matched: true, score: 0i32, mask: 0u64 }
+    }
+    if qlen > tlen {
+        return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+    }
+
+    // Fast path: contiguous substring match (handles exact, prefix, and tight phrase matches).
+    if find_ci_substring(text, query) is .Some(start) {
+        let mask = 0u64
+        for j in 0..qlen {
+            mask = mask | bit_for_index(start + j)
+        }
+        let score: i32 = 360i32 + (qlen.to_i32() * 18i32)
+        if start == 0u64 && qlen == tlen {
+            score = score + 700i32
+        } else if start == 0u64 {
+            score = score + 380i32
+        } else if is_word_boundary(text, start) {
+            score = score + 180i32
+        }
+        let extra = (tlen - qlen).to_i32()
+        score = score - (extra / 2i32)
+        return FuzzyMatch { matched: true, score, mask }
+    }
+
+    // General subsequence match preferring word-boundary & consecutive hits.
+    let qi = 0u64
+    let ti = 0u64
+    let score: i32 = 100i32
+    let mask = 0u64
+    let prev_match = 999999u64
+    let streak: i32 = 0i32
+
+    while qi < qlen && ti < tlen {
+        let qb = to_lower_ascii(query.byte(qi))
+        // Look ahead for a word-boundary match before settling for a mid-word match
+        // unless we are continuing a consecutive streak right here.
+        let found_idx = 999999u64
+        let is_cont = prev_match != 999999u64 && ti == prev_match + 1u64
+        if is_cont && to_lower_ascii(text.byte(ti)) == qb {
+            found_idx = ti
+        } else {
+            let first_any = 999999u64
+            let scan = ti
+            while scan < tlen {
+                if to_lower_ascii(text.byte(scan)) == qb {
+                    if first_any == 999999u64 {
+                        first_any = scan
+                    }
+                    if is_word_boundary(text, scan) {
+                        found_idx = scan
+                        break
+                    }
+                }
+                scan = scan + 1u64
+            }
+            if found_idx == 999999u64 {
+                found_idx = first_any
+            }
+        }
+
+        if found_idx == 999999u64 {
+            return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+        }
+
+        mask = mask | bit_for_index(found_idx)
+        score = score + 14i32
+
+        if found_idx == 0u64 {
+            score = score + 45i32
+        } else if is_word_boundary(text, found_idx) {
+            score = score + 32i32
+        }
+
+        if prev_match != 999999u64 && found_idx == prev_match + 1u64 {
+            streak = streak + 1i32
+            score = score + 22i32 + (streak * 6i32)
+        } else {
+            streak = 0i32
+            if prev_match != 999999u64 {
+                let gap = (found_idx - prev_match - 1u64).to_i32()
+                let pen = if gap > 24i32 { 24i32 } else { gap }
+                score = score - pen
+            }
+        }
+
+        prev_match = found_idx
+        ti = found_idx + 1u64
+        qi = qi + 1u64
+    }
+
+    if qi < qlen {
+        return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+    }
+
+    let length_pen = ((tlen - qlen) / 2u64).to_i32()
+    let capped_pen = if length_pen > 40i32 { 40i32 } else { length_pen }
+    score = score - capped_pen
+    if score < 1i32 {
+        score = 1i32
+    }
+
+    FuzzyMatch { matched: true, score, mask }
+}
+
+priv fn category_empty_boost(cat: ItemCategory) -> i32 {
+    match cat {
+        .Window => 120i32,
+        .Game => 80i32,
+        .App => 60i32,
+        .Command => 40i32,
+    }
+}
+
+/// Evaluates fuzzy search hits, frecency boost, color swatch preview, and live calculator.
+pub fn LauncherState.recompute(mut s: LauncherState) {
+    let trimmed = s.query.trim()
+    s.calc_preview = eval_calc(trimmed)
+    s.color_preview = parse_color_preview(trimmed)
+
+    let hits: Vec<LauncherHit> = []
+    for i in 0..s.items.len() {
+        let item = s.items[i]
+        let cat_u32 = item.category.to_u32()
+        if s.category_filter >= 0i32 && cat_u32.to_i32() != s.category_filter {
+            continue
+        }
+
+        let frec = frecency_boost(s, item.id)
+
+        if trimmed.is_empty() {
+            let base = category_empty_boost(item.category) + (if item.pinned { 200i32 } else { 0i32 }) + frec
+            hits.push(LauncherHit {
+                item_id: item.id,
+                score: base,
+                category: cat_u32,
+                pinned: item.pinned,
+                title_match_mask: 0u64,
+            })
+        } else {
+            let tm = fuzzy_match_text(trimmed, item.title)
+            if tm.matched {
+                let boost = (if item.pinned { 65i32 } else { 0i32 }) +
+                            (if item.category is .Window { 20i32 } else { 0i32 }) +
+                            frec
+                hits.push(LauncherHit {
+                    item_id: item.id,
+                    score: tm.score + boost,
+                    category: cat_u32,
+                    pinned: item.pinned,
+                    title_match_mask: tm.mask,
+                })
+            } else if !item.subtitle.is_empty() {
+                let sm = fuzzy_match_text(trimmed, item.subtitle)
+                if sm.matched {
+                    let sub_score = (sm.score / 2i32) + (if item.pinned { 40i32 } else { 0i32 }) + (frec / 2i32)
+                    hits.push(LauncherHit {
+                        item_id: item.id,
+                        score: if sub_score > 0i32 { sub_score } else { 1i32 },
+                        category: cat_u32,
+                        pinned: item.pinned,
+                        title_match_mask: 0u64,
+                    })
+                }
+            }
+        }
+    }
+
+    // Insertion sort descending by score (stable for equal scores, sub-ms for typical catalogs).
+    for i in 1..hits.len() {
+        let key = hits[i]
+        let j = i
+        while j > 0u64 && hits[j - 1u64].score < key.score {
+            hits[j] = hits[j - 1u64]
+            j = j - 1u64
+        }
+        hits[j] = key
+    }
+
+    if hits.len() > MAX_LAUNCHER_RESULTS {
+        hits.truncate(MAX_LAUNCHER_RESULTS)
+    }
+
+    s.results = hits
+    if s.results.is_empty() {
+        s.selected_index = 0u32
+    } else if s.selected_index.to_u64() >= s.results.len() {
+        s.selected_index = (s.results.len() - 1u64).to_u32()
+    }
+}
+
+// ============================================================================
+// Pure-Blood Instant Calculator & Unit Converter
+// ============================================================================
+
+priv fn to_lower_str(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        b.push_byte(to_lower_ascii(s.byte(i)))
+    }
+    b.to_str() ?? ""
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_hex_digit(b: u8) -> bool {
+    is_digit(b) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+priv fn hex_val(b: u8) -> u64 {
+    if b >= 48u8 && b <= 57u8 {
+        (b - 48u8).to_u64()
+    } else if b >= 97u8 && b <= 102u8 {
+        (b - 87u8).to_u64()
+    } else if b >= 65u8 && b <= 70u8 {
+        (b - 55u8).to_u64()
+    } else {
+        0u64
+    }
+}
+
+priv fn is_finite_reasonable(v: f64) -> bool {
+    !(v != v) && v > -1.0e15 && v < 1.0e15
+}
+
+/// Formats a numeric result cleanly: exact integers print without decimals,
+/// fractional values print up to 4 decimals with trailing zeros stripped.
+pub fn format_calc_num(v: f64) -> str {
+    if !is_finite_reasonable(v) {
+        return ""
+    }
+    let neg = v < -0.00005
+    let av = if v < 0.0 { -v } else { v }
+    let scaled = (av * 10000.0 + 0.5).to_u64()
+    let whole = scaled / 10000u64
+    let frac = scaled % 10000u64
+    let sign = if neg && scaled > 0u64 { "-" } else { "" }
+
+    if frac == 0u64 {
+        return "$sign$whole"
+    }
+
+    // Strip trailing zeros from 4-digit fractional part.
+    let d1 = (frac / 1000u64) % 10u64
+    let d2 = (frac / 100u64) % 10u64
+    let d3 = (frac / 10u64) % 10u64
+    let d4 = frac % 10u64
+
+    if d4 != 0u64 {
+        "$sign$whole.$d1$d2$d3$d4"
+    } else if d3 != 0u64 {
+        "$sign$whole.$d1$d2$d3"
+    } else if d2 != 0u64 {
+        "$sign$whole.$d1$d2"
+    } else {
+        "$sign$whole.$d1"
+    }
+}
+
+priv fn format_hex_u64(n: u64) -> str {
+    if n == 0u64 {
+        return "0x0"
+    }
+    let digits = "0123456789ABCDEF"
+    let rev: Vec<u8> = []
+    let v = n
+    while v > 0u64 {
+        let rem = v % 16u64
+        rev.push(digits.byte(rem))
+        v = v / 16u64
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("0x")
+    let i = rev.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(rev[i])
+    }
+    out.to_str() ?? "0x0"
+}
+
+priv fn format_bin_u64(n: u64) -> str {
+    if n == 0u64 {
+        return "0b0"
+    }
+    let rev: Vec<u8> = []
+    let v = n
+    while v > 0u64 {
+        rev.push(if (v % 2u64) == 1u64 { 49u8 } else { 48u8 })
+        v = v / 2u64
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("0b")
+    let i = rev.len()
+    while i > 0u64 {
+        i = i - 1u64
+        out.push_byte(rev[i])
+    }
+    out.to_str() ?? "0b0"
+}
+
+priv fn parse_hex_literal(s: str) -> Option<u64> {
+    if s.len() < 3u64 || s.len() > 18u64 {
+        return .None
+    }
+    if s.byte(0) != 48u8 || (s.byte(1) != 120u8 && s.byte(1) != 88u8) {
+        return .None
+    }
+    let acc = 0u64
+    for i in 2..s.len() {
+        let b = s.byte(i)
+        if !is_hex_digit(b) {
+            return .None
+        }
+        acc = (acc * 16u64) + hex_val(b)
+    }
+    .Some(acc)
+}
+
+priv fn parse_bin_literal(s: str) -> Option<u64> {
+    if s.len() < 3u64 || s.len() > 65u64 {
+        return .None
+    }
+    if s.byte(0) != 48u8 || (s.byte(1) != 98u8 && s.byte(1) != 66u8) {
+        return .None
+    }
+    let acc = 0u64
+    for i in 2..s.len() {
+        let b = s.byte(i)
+        if b != 48u8 && b != 49u8 {
+            return .None
+        }
+        acc = (acc * 2u64) + (b - 48u8).to_u64()
+    }
+    .Some(acc)
+}
+
+/// Splits a query into non-empty whitespace tokens.
+priv fn split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 32u8 || b == 9u8 {
+            if !cur.is_empty() {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.to_str() ?? "")
+    }
+    out
+}
+
+/// Splits a leading number from an attached unit suffix (e.g. "144fps" -> ("144", "fps")).
+priv fn split_num_unit(tok: str) -> (str, str) {
+    let i = 0u64
+    if i < tok.len() && (tok.byte(i) == 45u8 || tok.byte(i) == 43u8) {
+        i = i + 1u64
+    }
+    let has_dot = false
+    while i < tok.len() {
+        let b = tok.byte(i)
+        if is_digit(b) {
+            i = i + 1u64
+        } else if b == 46u8 && !has_dot {
+            has_dot = true
+            i = i + 1u64
+        } else {
+            break
+        }
+    }
+    (tok[0..i].clone(), tok[i..tok.len()].clone())
+}
+
+/// Handles unit conversions, radix conversions, and percentage phrases.
+priv fn eval_units_or_phrases(raw: str) -> str {
+    let low = to_lower_str(raw.trim())
+    if low.is_empty() {
+        return ""
+    }
+
+    // Standalone hex literal: "0xff" -> "0xff = 255"
+    if parse_hex_literal(low) is .Some(v) {
+        return "${raw.trim()} = $v"
+    }
+    // Standalone binary literal: "0b101010" -> "0b101010 = 42"
+    if parse_bin_literal(low) is .Some(v) {
+        return "${raw.trim()} = $v"
+    }
+
+    let raw_tokens = split_ws(low)
+    if raw_tokens.len() < 2u64 {
+        return ""
+    }
+
+    // Expand glued number+unit tokens like "144fps to ms" -> ["144", "fps", "to", "ms"]
+    let toks: Vec<str> = []
+    for t in raw_tokens {
+        if t.ends_with("%") && t.len() > 1u64 {
+            toks.push(t[0..(t.len() - 1u64)].clone())
+            toks.push("%")
+        } else {
+            let split = split_num_unit(t)
+            if !split.0.is_empty() && !split.1.is_empty() && !t.starts_with("0x") && !t.starts_with("0b") {
+                toks.push(split.0)
+                toks.push(split.1)
+            } else {
+                toks.push(t.clone())
+            }
+        }
+    }
+
+    // Quick percentage: "15% of 240" or "20% off 60"
+    if toks.len() == 4u64 && toks[1] == "%" {
+        let pct_opt = try { std.num.parse_f64(toks[0])? } catch { std.Malformed { .. } => -1.0e18 }
+        let base_opt = try { std.num.parse_f64(toks[3])? } catch { std.Malformed { .. } => -1.0e18 }
+        if is_finite_reasonable(pct_opt) && is_finite_reasonable(base_opt) {
+            if toks[2] == "of" {
+                let res = (pct_opt / 100.0) * base_opt
+                return "${format_calc_num(pct_opt)}% of ${format_calc_num(base_opt)} = ${format_calc_num(res)}"
+            } else if toks[2] == "off" {
+                let res = base_opt * (1.0 - (pct_opt / 100.0))
+                return "${format_calc_num(pct_opt)}% off ${format_calc_num(base_opt)} = ${format_calc_num(res)}"
+            }
+        }
+    }
+
+    // Decimal to hex / bin: "255 to hex" / "42 in bin"
+    if toks.len() == 3u64 && (toks[1] == "to" || toks[1] == "in" || toks[1] == "as") {
+        let n_res = try { std.num.parse_u64(toks[0])? } catch { std.Malformed { .. } | std.Overflow { .. } => std.u64.MAX }
+        if n_res != std.u64.MAX {
+            if toks[2] == "hex" {
+                return "$n_res = ${format_hex_u64(n_res)}"
+            } else if toks[2] == "bin" || toks[2] == "binary" {
+                return "$n_res = ${format_bin_u64(n_res)}"
+            }
+        }
+    }
+
+    // Unit conversion: "<val> <from> to|in <to>"
+    if toks.len() == 4u64 && (toks[2] == "to" || toks[2] == "in") {
+        let val = try { std.num.parse_f64(toks[0])? } catch { std.Malformed { .. } => -1.0e18 }
+        if !is_finite_reasonable(val) {
+            return ""
+        }
+        let u_from = toks[1]
+        let u_to = toks[3]
+
+        // FPS <-> Frametime ms
+        if u_from == "fps" && u_to == "ms" && val > 0.0 {
+            let ms = 1000.0 / val
+            return "${format_calc_num(val)} fps = ${format_calc_num(ms)} ms"
+        }
+        if u_from == "ms" && u_to == "fps" && val > 0.0 {
+            let fps = 1000.0 / val
+            return "${format_calc_num(val)} ms = ${format_calc_num(fps)} fps"
+        }
+
+        // Data sizes (binary 1024-based, standard Windows/gaming RAM & VRAM convention)
+        if (u_from == "gb" || u_from == "gib") && (u_to == "mb" || u_to == "mib") {
+            return "${format_calc_num(val)} GB = ${format_calc_num(val * 1024.0)} MB"
+        }
+        if (u_from == "mb" || u_from == "mib") && (u_to == "gb" || u_to == "gib") {
+            return "${format_calc_num(val)} MB = ${format_calc_num(val / 1024.0)} GB"
+        }
+        if (u_from == "tb" || u_from == "tib") && (u_to == "gb" || u_to == "gib") {
+            return "${format_calc_num(val)} TB = ${format_calc_num(val * 1024.0)} GB"
+        }
+        if (u_from == "gb" || u_from == "gib") && (u_to == "tb" || u_to == "tib") {
+            return "${format_calc_num(val)} GB = ${format_calc_num(val / 1024.0)} TB"
+        }
+        if (u_from == "mb" || u_from == "mib") && (u_to == "kb" || u_to == "kib") {
+            return "${format_calc_num(val)} MB = ${format_calc_num(val * 1024.0)} KB"
+        }
+        if (u_from == "kb" || u_from == "kib") && (u_to == "mb" || u_to == "mib") {
+            return "${format_calc_num(val)} KB = ${format_calc_num(val / 1024.0)} MB"
+        }
+
+        // Temperature
+        if (u_from == "c" || u_from == "celsius") && (u_to == "f" || u_to == "fahrenheit") {
+            let f = val * 1.8 + 32.0
+            return "${format_calc_num(val)} C = ${format_calc_num(f)} F"
+        }
+        if (u_from == "f" || u_from == "fahrenheit") && (u_to == "c" || u_to == "celsius") {
+            let c = (val - 32.0) / 1.8
+            return "${format_calc_num(val)} F = ${format_calc_num(c)} C"
+        }
+        if (u_from == "c" || u_from == "celsius") && (u_to == "k" || u_to == "kelvin") {
+            return "${format_calc_num(val)} C = ${format_calc_num(val + 273.15)} K"
+        }
+        if (u_from == "k" || u_from == "kelvin") && (u_to == "c" || u_to == "celsius") {
+            return "${format_calc_num(val)} K = ${format_calc_num(val - 273.15)} C"
+        }
+
+        // Common physical units
+        if u_from == "cm" && (u_to == "in" || u_to == "inch" || u_to == "inches") {
+            return "${format_calc_num(val)} cm = ${format_calc_num(val / 2.54)} in"
+        }
+        if (u_from == "in" || u_from == "inch" || u_from == "inches") && u_to == "cm" {
+            return "${format_calc_num(val)} in = ${format_calc_num(val * 2.54)} cm"
+        }
+        if u_from == "km" && (u_to == "mi" || u_to == "miles") {
+            return "${format_calc_num(val)} km = ${format_calc_num(val * 0.621371)} mi"
+        }
+        if (u_from == "mi" || u_from == "miles") && u_to == "km" {
+            return "${format_calc_num(val)} mi = ${format_calc_num(val * 1.609344)} km"
+        }
+        if u_from == "kg" && (u_to == "lb" || u_to == "lbs") {
+            return "${format_calc_num(val)} kg = ${format_calc_num(val * 2.20462)} lb"
+        }
+        if (u_from == "lb" || u_from == "lbs") && u_to == "kg" {
+            return "${format_calc_num(val)} lb = ${format_calc_num(val / 2.20462)} kg"
+        }
+    }
+
+    ""
+}
+
+// ============================================================================
+// Recursive-Descent Arithmetic Parser (+ - * / ^ ( ) unary - hex decimals)
+// ============================================================================
+
+@derive(Show)
+priv struct ExprParser {
+    src: str
+    pos: u64
+    ok: bool
+    has_op: bool
+}
+
+priv fn ExprParser.skip_ws(mut p: ExprParser) {
+    while p.pos < p.src.len() {
+        let b = p.src.byte(p.pos)
+        if b == 32u8 || b == 9u8 {
+            p.pos = p.pos + 1u64
+        } else {
+            break
+        }
+    }
+}
+
+priv fn ExprParser.peek(p: ExprParser) -> u8 {
+    if p.pos < p.src.len() { p.src.byte(p.pos) } else { 0u8 }
+}
+
+priv fn pow_int(base: f64, exp: i64) -> f64 {
+    if exp == 0i64 {
+        return 1.0
+    }
+    let neg = exp < 0i64
+    let e = if neg { -exp } else { exp }
+    if e > 64i64 {
+        return 1.0e30
+    }
+    let res = 1.0
+    let b = base
+    let k = e
+    while k > 0i64 {
+        if (k % 2i64) == 1i64 {
+            res = res * b
+        }
+        b = b * b
+        k = k / 2i64
+    }
+    if neg {
+        if res == 0.0 { 1.0e30 } else { 1.0 / res }
+    } else {
+        res
+    }
+}
+
+priv fn parse_expr(mut p: ExprParser) -> f64 {
+    let lhs = parse_term(mut p)
+    while p.ok {
+        p.skip_ws()
+        let b = p.peek()
+        if b == 43u8 { // '+'
+            p.pos = p.pos + 1u64
+            p.has_op = true
+            let rhs = parse_term(mut p)
+            lhs = lhs + rhs
+        } else if b == 45u8 { // '-'
+            p.pos = p.pos + 1u64
+            p.has_op = true
+            let rhs = parse_term(mut p)
+            lhs = lhs - rhs
+        } else {
+            break
+        }
+    }
+    lhs
+}
+
+priv fn parse_term(mut p: ExprParser) -> f64 {
+    let lhs = parse_power(mut p)
+    while p.ok {
+        p.skip_ws()
+        let b = p.peek()
+        if b == 42u8 { // '*'
+            p.pos = p.pos + 1u64
+            p.has_op = true
+            let rhs = parse_power(mut p)
+            lhs = lhs * rhs
+        } else if b == 47u8 { // '/'
+            p.pos = p.pos + 1u64
+            p.has_op = true
+            let rhs = parse_power(mut p)
+            if bloodshard_core.motion.abs_f64(rhs) < 1.0e-12 {
+                p.ok = false
+                return 0.0
+            }
+            lhs = lhs / rhs
+        } else {
+            break
+        }
+    }
+    lhs
+}
+
+priv fn parse_power(mut p: ExprParser) -> f64 {
+    let base = parse_unary(mut p)
+    p.skip_ws()
+    if p.ok && p.peek() == 94u8 { // '^'
+        p.pos = p.pos + 1u64
+        p.has_op = true
+        let exp = parse_power(mut p)
+        let exp_i = exp.to_i64()
+        if bloodshard_core.motion.abs_f64(exp - exp_i.to_f64()) > 0.0001 {
+            p.ok = false
+            return 0.0
+        }
+        return pow_int(base, exp_i)
+    }
+    base
+}
+
+priv fn parse_unary(mut p: ExprParser) -> f64 {
+    p.skip_ws()
+    let b = p.peek()
+    if b == 45u8 { // '-'
+        p.pos = p.pos + 1u64
+        return -parse_unary(mut p)
+    }
+    if b == 43u8 { // '+'
+        p.pos = p.pos + 1u64
+        return parse_unary(mut p)
+    }
+    parse_primary(mut p)
+}
+
+priv fn parse_primary(mut p: ExprParser) -> f64 {
+    p.skip_ws()
+    let b = p.peek()
+    if b == 40u8 { // '('
+        p.pos = p.pos + 1u64
+        p.has_op = true
+        let v = parse_expr(mut p)
+        p.skip_ws()
+        if p.peek() != 41u8 { // ')'
+            p.ok = false
+            return 0.0
+        }
+        p.pos = p.pos + 1u64
+        return v
+    }
+
+    // Hex literal inside arithmetic expression (e.g. "0xff + 1")
+    if b == 48u8 && (p.pos + 2u64) < p.src.len() {
+        let b1 = p.src.byte(p.pos + 1u64)
+        if b1 == 120u8 || b1 == 88u8 {
+            let start = p.pos
+            p.pos = p.pos + 2u64
+            while p.pos < p.src.len() && is_hex_digit(p.src.byte(p.pos)) {
+                p.pos = p.pos + 1u64
+            }
+            if parse_hex_literal(p.src[start..p.pos].clone()) is .Some(hv) {
+                p.has_op = true
+                return hv.to_f64()
+            }
+            p.ok = false
+            return 0.0
+        }
+    }
+
+    // Decimal number
+    let start = p.pos
+    let has_digit = false
+    let has_dot = false
+    while p.pos < p.src.len() {
+        let ch = p.src.byte(p.pos)
+        if is_digit(ch) {
+            has_digit = true
+            p.pos = p.pos + 1u64
+        } else if ch == 46u8 && !has_dot {
+            has_dot = true
+            p.pos = p.pos + 1u64
+        } else {
+            break
+        }
+    }
+
+    if !has_digit {
+        p.ok = false
+        return 0.0
+    }
+
+    let slice = p.src[start..p.pos].clone()
+    let val = try { std.num.parse_f64(slice)? } catch { std.Malformed { .. } => {
+        p.ok = false
+        0.0
+    } }
+    val
+}
+
+/// Evaluates an instant calculator or unit conversion query.
+/// Returns empty string if `query` is not a valid math/conversion expression.
+pub fn eval_calc(query: str) -> str {
+    let trimmed = query.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+
+    // Check unit conversions, hex/bin literals, and percentage phrases first.
+    let unit_res = eval_units_or_phrases(trimmed)
+    if !unit_res.is_empty() {
+        return unit_res
+    }
+
+    // Strip optional leading '=' (e.g. "= 2 + 2")
+    let expr_src = if trimmed.starts_with("=") {
+        trimmed[1..trimmed.len()].trim()
+    } else {
+        trimmed.clone()
+    }
+    if expr_src.is_empty() {
+        return ""
+    }
+
+    let parser = ExprParser {
+        src: expr_src,
+        pos: 0u64,
+        ok: true,
+        has_op: trimmed.starts_with("="),
+    }
+    let val = parse_expr(mut parser)
+    parser.skip_ws()
+    if !parser.ok || !parser.has_op || parser.pos != parser.src.len() {
+        return ""
+    }
+    if !is_finite_reasonable(val) {
+        return ""
+    }
+    let formatted = format_calc_num(val)
+    if formatted.is_empty() {
+        return ""
+    }
+    "= $formatted"
+}
+
+// ============================================================================
+// Live Color Swatch Parser (#RRGGBB, #RGB, rgb(r, g, b) -> RGB + HSL)
+// ============================================================================
+
+priv fn rgb_to_preview(r: u8, g: u8, b: u8) -> ColorPreview {
+    let rf = r.to_f64() / 255.0
+    let gf = g.to_f64() / 255.0
+    let bf = b.to_f64() / 255.0
+    let max_c = if rf >= gf && rf >= bf { rf } else if gf >= bf { gf } else { bf }
+    let min_c = if rf <= gf && rf <= bf { rf } else if gf <= bf { gf } else { bf }
+    let delta = max_c - min_c
+    let l = (max_c + min_c) * 0.5
+
+    let s = if delta < 0.00001 {
+        0.0
+    } else {
+        let denom = 1.0 - bloodshard_core.motion.abs_f64(2.0 * l - 1.0)
+        if denom > 0.00001 { bloodshard_core.motion.clamp_f64(delta / denom, 0.0, 1.0) } else { 0.0 }
+    }
+
+    let h = if delta < 0.00001 {
+        0.0
+    } else if max_c == rf {
+        let raw = 60.0 * ((gf - bf) / delta)
+        if raw < 0.0 { raw + 360.0 } else { raw }
+    } else if max_c == gf {
+        60.0 * (((bf - rf) / delta) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / delta) + 4.0)
+    }
+
+    ColorPreview {
+        valid: true,
+        r,
+        g,
+        b,
+        h,
+        s,
+        l,
+    }
+}
+
+/// Parses `#RRGGBB`, `#RGB`, or `rgb(r, g, b)` into an exact RGB + HSL `ColorPreview`.
+pub fn parse_color_preview(query: str) -> ColorPreview {
+    let trimmed = query.trim()
+    if trimmed.is_empty() {
+        return ColorPreview.empty()
+    }
+
+    // Hex forms: #RGB or #RRGGBB
+    if trimmed.starts_with("#") {
+        let n = trimmed.len()
+        if n == 7u64 {
+            for i in 1..7 {
+                if !is_hex_digit(trimmed.byte(i)) {
+                    return ColorPreview.empty()
+                }
+            }
+            let r = (hex_val(trimmed.byte(1)) * 16u64 + hex_val(trimmed.byte(2))).to_u8()
+            let g = (hex_val(trimmed.byte(3)) * 16u64 + hex_val(trimmed.byte(4))).to_u8()
+            let b = (hex_val(trimmed.byte(5)) * 16u64 + hex_val(trimmed.byte(6))).to_u8()
+            return rgb_to_preview(r, g, b)
+        } else if n == 4u64 {
+            for i in 1..4 {
+                if !is_hex_digit(trimmed.byte(i)) {
+                    return ColorPreview.empty()
+                }
+            }
+            let r = (hex_val(trimmed.byte(1)) * 17u64).to_u8()
+            let g = (hex_val(trimmed.byte(2)) * 17u64).to_u8()
+            let b = (hex_val(trimmed.byte(3)) * 17u64).to_u8()
+            return rgb_to_preview(r, g, b)
+        }
+        return ColorPreview.empty()
+    }
+
+    // rgb(r, g, b) or rgb(r g b)
+    let low = to_lower_str(trimmed)
+    if low.starts_with("rgb(") && low.ends_with(")") && low.len() >= 9u64 {
+        let inner = low[4..(low.len() - 1u64)].clone().replace(",", " ")
+        let parts = split_ws(inner)
+        if parts.len() == 3u64 {
+            let rv = std.num.parse_u64(parts[0]) ?? 999u64
+            let gv = std.num.parse_u64(parts[1]) ?? 999u64
+            let bv = std.num.parse_u64(parts[2]) ?? 999u64
+            if rv <= 255u64 && gv <= 255u64 && bv <= 255u64 {
+                return rgb_to_preview(rv.to_u8(), gv.to_u8(), bv.to_u8())
+            }
+        }
+    }
+
+    ColorPreview.empty()
+}

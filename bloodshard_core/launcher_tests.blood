@@ -1,0 +1,120 @@
+namespace bloodshard_core.launcher
+
+test "fuzzy search ranks exact prefix word-boundary and pinned items cleanly" {
+    let s = LauncherState.new(.Smooth)
+    s.add_item(1u64, .Game, false, "Counter-Strike 2", "Steam Game")
+    s.add_item(2u64, .App, false, "Visual Studio Code", "Code Editor")
+    s.add_item(3u64, .Game, true, "Cyberpunk 2077", "Steam Game")
+    s.add_item(4u64, .Command, false, "Customization Studio", "BloodShard Settings")
+    s.add_item(5u64, .Window, false, "Discord", "Open Window")
+
+    // Acronym / word-boundary search: "vsc" -> Visual Studio Code with 3 highlight bits
+    s.set_query("vsc")
+    assert s.results.len() == 1u64
+    assert s.results[0].item_id == 2u64
+    assert s.results[0].title_match_mask != 0u64
+
+    // Prefix + pinned search: "c" matches Cyberpunk (pinned), Counter-Strike 2, Customization Studio
+    s.set_query("c")
+    assert s.results.len() >= 3u64
+    assert s.results[0].item_id == 3u64 // Pinned Cyberpunk boosts to top
+
+    // Subtitle fallback search: "steam" finds both Steam games
+    s.set_query("steam")
+    assert s.results.len() == 2u64
+
+    // Category filter: only Games (0)
+    s.set_query("")
+    s.set_category_filter(0i32)
+    assert s.results.len() == 2u64
+    assert s.results[0].category == 0u32
+    assert s.results[1].category == 0u32
+
+    // Selection wrapping
+    s.move_selection(-1i32)
+    assert s.selected_index == 1u32
+    s.move_selection(1i32)
+    assert s.selected_index == 0u32
+}
+
+test "calculator evaluates arithmetic precedence parentheses powers and hex" {
+    assert eval_calc("2 + 3 * 4") == "= 14"
+    assert eval_calc("(2 + 3) * 4") == "= 20"
+    assert eval_calc("2^10") == "= 1024"
+    assert eval_calc("10 / 4") == "= 2.5"
+    assert eval_calc("0xff") == "0xff = 255"
+    assert eval_calc("0xff + 1") == "= 256"
+    assert eval_calc("255 to hex") == "255 = 0xFF"
+    assert eval_calc("0b101010") == "0b101010 = 42"
+    assert eval_calc("42 to bin") == "42 = 0b101010"
+    assert eval_calc("15% of 240") == "15% of 240 = 36"
+    assert eval_calc("20% off 60") == "20% off 60 = 48"
+
+    // Plain words or lone integers do NOT trigger false calc cards.
+    assert eval_calc("cyberpunk") == ""
+    assert eval_calc("2077") == ""
+    assert eval_calc("1 / 0") == ""
+}
+
+test "unit converter handles fps ms storage and temperatures" {
+    assert eval_calc("144 fps to ms") == "144 fps = 6.9444 ms"
+    assert eval_calc("8 ms to fps") == "8 ms = 125 fps"
+    assert eval_calc("64 gb to mb") == "64 GB = 65536 MB"
+    assert eval_calc("16384 mb to gb") == "16384 MB = 16 GB"
+    assert eval_calc("75 c to f") == "75 C = 167 F"
+    assert eval_calc("167 f to c") == "167 F = 75 C"
+}
+
+test "frecency recording boosts frequently and recently launched items" {
+    let s = LauncherState.new(.Smooth)
+    s.add_item(10u64, .App, false, "Alpha Tool", "App")
+    s.add_item(20u64, .App, false, "Alpha Studio", "App")
+
+    // Boost item 20 via multiple launches
+    s.record_launch(20u64)
+    s.record_launch(20u64)
+    s.set_query("alpha")
+    assert s.results.len() == 2u64
+    assert s.results[0].item_id == 20u64
+}
+
+test "color swatch parser handles #RRGGBB #RGB and rgb(r, g, b) with HSL" {
+    let c1 = parse_color_preview("#E11D48")
+    assert c1.valid
+    assert c1.r == 225u8 && c1.g == 29u8 && c1.b == 72u8
+    assert c1.h > 340.0 && c1.h < 355.0
+    assert c1.s > 0.70 && c1.l > 0.40 && c1.l < 0.60
+
+    let c2 = parse_color_preview("#0f8")
+    assert c2.valid
+    assert c2.r == 0u8 && c2.g == 255u8 && c2.b == 136u8
+
+    let c3 = parse_color_preview("rgb(56, 189, 248)")
+    assert c3.valid
+    assert c3.r == 56u8 && c3.g == 189u8 && c3.b == 248u8
+
+    let bad = parse_color_preview("rgb(300, 0, 0)")
+    assert !bad.valid
+    assert !parse_color_preview("cyberpunk").valid
+}
+
+test "morph-out-of-icon spring interpolates smoothly from search origin to target" {
+    let s = LauncherState.new(.Smooth)
+    s.set_origin_rect(400.0, 950.0, 52.0, 52.0)
+    let target = bloodshard_core.layout.Rect.new(640.0, 300.0, 640.0, 460.0)
+
+    // At t = 0 (closed) -> starts at origin rect with alpha 0
+    let m0 = s.compute_morph_rect(0u8, target)
+    assert bloodshard_core.motion.abs_f64(m0.rect.x - 400.0) < 0.01
+    assert m0.alpha == 0.0
+
+    // Open and settle -> arrives at target rect with alpha 1
+    s.set_open(true)
+    for _ in 0..180 {
+        s.open_spring.step(1.0 / 60.0)
+    }
+    let m1 = s.compute_morph_rect(0u8, target)
+    assert bloodshard_core.motion.abs_f64(m1.rect.x - 640.0) < 0.5
+    assert bloodshard_core.motion.abs_f64(m1.rect.w - 640.0) < 0.5
+    assert m1.alpha == 1.0
+}

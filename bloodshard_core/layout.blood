@@ -1,0 +1,568 @@
+namespace bloodshard_core.layout
+
+/// Axis-aligned rectangle in logical DIP coordinates relative to the bar overlay surface.
+@derive(Copy, Show)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+/// Display metrics provided by the Windows host (logical DIPs, rcWork-based).
+@derive(Show)
+pub struct ScreenMetrics {
+    pub width: f64
+    pub height: f64
+    pub work_x: f64
+    pub work_y: f64
+    pub work_w: f64
+    pub work_h: f64
+    pub dpi_scale: f64
+    pub taskbar_inset: f64
+    pub fullscreen_active: bool
+}
+
+/// Logical hit-test target across the floating glass shards and expanded Home Panel.
+@derive(Copy, Eq, Show)
+pub enum HitTarget {
+    None,
+    DockItem { index: u32 },
+    Pill,
+    Telemetry,
+    AiLimits,
+    Search,
+    HomeAction { index: u32 },
+    Tray,
+}
+
+/// Base layout constants at bar_scale = 1.0 (logical DIPs).
+pub const BAR_HEIGHT: f64 = 52.0
+pub const SHARD_RADIUS: f64 = 18.0
+pub const PILL_RADIUS: f64 = 24.0
+pub const HOME_PANEL_RADIUS: f64 = 20.0
+pub const DOCK_PAD_X: f64 = 10.0
+pub const DOCK_ITEM_SIZE: f64 = 38.0
+pub const DOCK_ITEM_GAP: f64 = 6.0
+pub const DOCK_HOVER_LIFT: f64 = 5.0
+pub const DOCK_PRESS_DIP: f64 = 2.0
+pub const SEARCH_SHARD_W: f64 = 52.0
+pub const PILL_MIN_W: f64 = 236.0
+pub const PILL_MEDIA_W: f64 = 296.0
+pub const TELEMETRY_W: f64 = 224.0
+pub const AI_SHARD_W: f64 = 96.0
+pub const HOME_PANEL_W: f64 = 368.0
+pub const HOME_PANEL_H: f64 = 236.0
+pub const HOME_PANEL_GAP: f64 = 10.0
+pub const SURFACE_TOP_PAD: f64 = 18.0
+
+/// Spring hover inputs for the floating shards.
+@derive(Copy, Show)
+pub struct ShardHoverFactors {
+    pub search_hover: f64
+    pub pill_hover: f64
+    pub telemetry_hover: f64
+    pub ai_hover: f64
+    pub tray_hover: f64
+    pub home_open: f64
+    pub bar_visibility: f64
+}
+
+/// Computed positions and hit boxes for all shards, dock items, and Home Panel controls
+/// in overlay-surface-relative DIP coordinates.
+@derive(Show)
+pub struct BarLayout {
+    pub surface_w: f64
+    pub surface_h: f64
+    pub bar_y: f64
+    pub bar_h: f64
+    pub bar_hide_offset: f64
+    pub search_visible: bool
+    pub dock_visible: bool
+    pub pill_visible: bool
+    pub telemetry_visible: bool
+    pub tray_visible: bool
+    pub ai_visible: bool
+    pub home_visible: bool
+    pub search_rect: Rect
+    pub dock_rect: Rect
+    pub pill_rect: Rect
+    pub telemetry_rect: Rect
+    pub tray_rect: Rect
+    pub ai_rect: Rect
+    pub home_panel_rect: Rect
+    pub dock_base_items: Vec<Rect>
+    pub dock_items: Vec<Rect>
+    pub home_actions: Vec<Rect>
+    pub content_bounds: Rect
+    pub corner_radius: f64
+    pub pill_corner_radius: f64
+}
+
+pub fn Rect.zero() -> Rect {
+    Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+pub fn Rect.new(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn Rect.is_empty(r: Rect) -> bool {
+    r.w <= 0.0 || r.h <= 0.0
+}
+
+pub fn Rect.right(r: Rect) -> f64 {
+    r.x + r.w
+}
+
+pub fn Rect.bottom(r: Rect) -> f64 {
+    r.y + r.h
+}
+
+pub fn Rect.center_x(r: Rect) -> f64 {
+    r.x + r.w * 0.5
+}
+
+pub fn Rect.center_y(r: Rect) -> f64 {
+    r.y + r.h * 0.5
+}
+
+pub fn Rect.contains(r: Rect, px: f64, py: f64) -> bool {
+    !r.is_empty() && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h
+}
+
+pub fn ScreenMetrics.default() -> ScreenMetrics {
+    ScreenMetrics {
+        width: 1920.0,
+        height: 1080.0,
+        work_x: 0.0,
+        work_y: 0.0,
+        work_w: 1920.0,
+        work_h: 1032.0,
+        dpi_scale: 1.0,
+        taskbar_inset: 0.0,
+        fullscreen_active: false,
+    }
+}
+
+pub fn ShardHoverFactors.idle() -> ShardHoverFactors {
+    ShardHoverFactors {
+        search_hover: 0.0,
+        pill_hover: 0.0,
+        telemetry_hover: 0.0,
+        ai_hover: 0.0,
+        tray_hover: 0.0,
+        home_open: 0.0,
+        bar_visibility: 1.0,
+    }
+}
+
+priv fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn max_f64(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+/// Computes responsive floating glass shard geometry in overlay-surface-relative DIPs.
+/// Respects `bar_scale`, `corner_radius`, `shard_gap`, `bar_margin`, `horizontal_offset`,
+/// `hover_lift`, and `BS_SHARD_SEARCH`.
+pub fn compute_layout_v3(
+    screen: ScreenMetrics,
+    cfg: bloodshard_core.config.Config,
+    dock_count: u64,
+    has_media: bool,
+    tray_base_w: f64,
+    item_hovers: [f64],
+    item_presses: [f64],
+    factors: ShardHoverFactors,
+) -> BarLayout {
+    let surface_w = if screen.work_w > 320.0 { screen.work_w } else { 1920.0 }
+    let scale = bloodshard_core.motion.clamp_f64(cfg.bar_scale, 0.75, 1.5)
+    let bar_h = BAR_HEIGHT * scale
+    let edge_offset = cfg.bar_margin + max_f64(screen.taskbar_inset, 0.0)
+    let surface_h = bar_h + HOME_PANEL_H + HOME_PANEL_GAP + edge_offset + SURFACE_TOP_PAD
+
+    let search_visible = cfg.show_search_shard
+    let dock_visible = cfg.show_dock && dock_count > 0
+    let pill_visible = cfg.show_pill
+    let telemetry_visible = cfg.show_telemetry
+    let tray_visible = tray_base_w > 12.0
+    let ai_visible = cfg.show_ai_limits
+
+    let dock_pad_x = DOCK_PAD_X * scale
+    let dock_item_sz = DOCK_ITEM_SIZE * scale
+    let dock_item_gap = DOCK_ITEM_GAP * scale
+
+    let search_w = if search_visible {
+        SEARCH_SHARD_W * scale
+    } else {
+        0.0
+    }
+
+    let dock_w = if dock_visible {
+        let n = dock_count.to_f64()
+        (dock_pad_x * 2.0) + (n * dock_item_sz) + ((n - 1.0) * dock_item_gap)
+    } else {
+        0.0
+    }
+
+    let base_pill_w = (if has_media { PILL_MEDIA_W } else { PILL_MIN_W }) * scale
+    let pill_w = if pill_visible {
+        base_pill_w
+    } else {
+        0.0
+    }
+
+    let telemetry_w = if telemetry_visible {
+        TELEMETRY_W * scale
+    } else {
+        0.0
+    }
+
+    let tray_w = if tray_visible {
+        bloodshard_core.motion.clamp_f64(tray_base_w, 42.0, 260.0) * scale
+    } else {
+        0.0
+    }
+
+    let ai_w = if ai_visible {
+        AI_SHARD_W * scale
+    } else {
+        0.0
+    }
+
+    let active_count: u64 =
+        (if search_visible { 1u64 } else { 0u64 }) +
+        (if dock_visible { 1u64 } else { 0u64 }) +
+        (if pill_visible { 1u64 } else { 0u64 }) +
+        (if telemetry_visible { 1u64 } else { 0u64 }) +
+        (if tray_visible { 1u64 } else { 0u64 }) +
+        (if ai_visible { 1u64 } else { 0u64 })
+
+    let gaps_total = if active_count > 1u64 {
+        (active_count - 1u64).to_f64() * cfg.shard_gap
+    } else {
+        0.0
+    }
+
+    let total_w = search_w + dock_w + pill_w + telemetry_w + tray_w + ai_w + gaps_total
+    let centered_x = (surface_w - total_w) * 0.5 + cfg.horizontal_offset
+    let max_start_x = max_f64(8.0, surface_w - total_w - 8.0)
+    let start_x = bloodshard_core.motion.clamp_f64(centered_x, 8.0, max_start_x)
+
+    // Slide offset when auto-hiding (bar_visibility = 1.0 fully visible, 0.0 off-edge).
+    let vis = bloodshard_core.motion.clamp_f64(factors.bar_visibility, 0.0, 1.0)
+    let hide_slide = (1.0 - vis) * (bar_h + edge_offset + 24.0)
+    let is_top = cfg.position is .Top
+
+    let bar_hide_offset = if is_top { -hide_slide } else { hide_slide }
+    let bar_y = if is_top {
+        edge_offset - hide_slide
+    } else {
+        surface_h - edge_offset - bar_h + hide_slide
+    }
+
+    let lift_sign = if is_top { 1.0 } else { -1.0 }
+
+    let cursor_x = start_x
+    let search_rect = if search_visible {
+        let r = Rect.new(cursor_x, bar_y + (factors.search_hover * 2.5 * lift_sign), search_w, bar_h)
+        cursor_x = cursor_x + search_w + cfg.shard_gap
+        r
+    } else {
+        Rect.zero()
+    }
+
+    let dock_rect = if dock_visible {
+        let r = Rect.new(cursor_x, bar_y, dock_w, bar_h)
+        cursor_x = cursor_x + dock_w + cfg.shard_gap
+        r
+    } else {
+        Rect.zero()
+    }
+
+    let pill_rect = if pill_visible {
+        let r = Rect.new(cursor_x, bar_y + (factors.pill_hover * 2.5 * lift_sign), pill_w, bar_h)
+        cursor_x = cursor_x + pill_w + cfg.shard_gap
+        r
+    } else {
+        Rect.zero()
+    }
+
+    let telemetry_rect = if telemetry_visible {
+        let r = Rect.new(cursor_x, bar_y + (factors.telemetry_hover * 2.5 * lift_sign), telemetry_w, bar_h)
+        cursor_x = cursor_x + telemetry_w + cfg.shard_gap
+        r
+    } else {
+        Rect.zero()
+    }
+
+    let tray_rect = if tray_visible {
+        let r = Rect.new(cursor_x, bar_y + (factors.tray_hover * 2.5 * lift_sign), tray_w, bar_h)
+        cursor_x = cursor_x + tray_w + cfg.shard_gap
+        r
+    } else {
+        Rect.zero()
+    }
+
+    let ai_rect = if ai_visible {
+        let r = Rect.new(cursor_x, bar_y + (factors.ai_hover * 2.5 * lift_sign), ai_w, bar_h)
+        r
+    } else {
+        Rect.zero()
+    }
+
+    // Per-item App Dock rects (base slot rects + lifted hit rects using configurable hover_lift).
+    let dock_base_items: Vec<Rect> = []
+    let dock_items: Vec<Rect> = []
+    let hover_lift = cfg.hover_lift * scale
+    let press_dip = DOCK_PRESS_DIP * scale
+    if dock_visible {
+        let base_item_y = dock_rect.y + (bar_h - dock_item_sz) * 0.5
+        for i in 0..dock_count {
+            let hover_f = if i < item_hovers.len() { item_hovers[i] } else { 0.0 }
+            let press_f = if i < item_presses.len() { item_presses[i] } else { 0.0 }
+            let ix = dock_rect.x + dock_pad_x + (i.to_f64() * (dock_item_sz + dock_item_gap))
+            let lift_dy = (hover_f * hover_lift - press_f * press_dip) * lift_sign
+            dock_base_items.push(Rect.new(ix, base_item_y, dock_item_sz, dock_item_sz))
+            dock_items.push(Rect.new(ix, base_item_y + lift_dy, dock_item_sz, dock_item_sz))
+        }
+    }
+
+    // Expandable Home Panel anchored smoothly above (bottom bar) or below (top bar) the Central Pill.
+    let open_t = bloodshard_core.motion.clamp_f64(factors.home_open, 0.0, 1.0)
+    let home_visible = open_t > 0.01
+    let anchor_cx = if pill_visible { pill_rect.center_x() } else { surface_w * 0.5 }
+    let hp_w = bloodshard_core.motion.lerp_f64(if pill_visible { pill_rect.w } else { PILL_MIN_W }, HOME_PANEL_W, open_t)
+    let hp_h = bloodshard_core.motion.lerp_f64(24.0, HOME_PANEL_H, open_t)
+    let hp_x = bloodshard_core.motion.clamp_f64(anchor_cx - hp_w * 0.5, 8.0, surface_w - hp_w - 8.0)
+    let hp_y = if is_top {
+        bar_y + bar_h + (HOME_PANEL_GAP * open_t)
+    } else {
+        bar_y - (HOME_PANEL_GAP * open_t) - hp_h
+    }
+    let home_panel_rect = if home_visible {
+        Rect.new(hp_x, hp_y, hp_w, hp_h)
+    } else {
+        Rect.zero()
+    }
+
+    // Home Panel interactive action buttons (8 slots matching BS_HOME_BTN_*):
+    // 0: Media Prev, 1: Media Play/Pause, 2: Media Next,
+    // 3: Theme Toggle, 4: Motion Preset Cycle,
+    // 5: Open Config, 6: Quit, 7: Open Customization Studio
+    let home_actions: Vec<Rect> = []
+    if home_visible {
+        let pad = 16.0
+        let btn_h = 34.0
+        let row1_y = hp_y + 70.0
+        let third_w = (hp_w - pad * 2.0 - 16.0) / 3.0
+        home_actions.push(Rect.new(hp_x + pad, row1_y, third_w, btn_h))
+        home_actions.push(Rect.new(hp_x + pad + third_w + 8.0, row1_y, third_w, btn_h))
+        home_actions.push(Rect.new(hp_x + pad + (third_w + 8.0) * 2.0, row1_y, third_w, btn_h))
+
+        let row2_y = hp_y + 114.0
+        let half_w = (hp_w - pad * 2.0 - 8.0) * 0.5
+        home_actions.push(Rect.new(hp_x + pad, row2_y, half_w, btn_h))
+        home_actions.push(Rect.new(hp_x + pad + half_w + 8.0, row2_y, half_w, btn_h))
+
+        let row3_y = hp_y + 158.0
+        let studio_w = third_w + 18.0
+        let rem_w = (hp_w - pad * 2.0 - 16.0 - studio_w) * 0.5
+        // Push indices 5 (Config), 6 (Quit), 7 (Studio) in exact BS_HOME_BTN_* order:
+        let studio_rect = Rect.new(hp_x + pad, row3_y, studio_w, btn_h)
+        let config_rect = Rect.new(hp_x + pad + studio_w + 8.0, row3_y, rem_w, btn_h)
+        let quit_rect = Rect.new(hp_x + pad + studio_w + 8.0 + rem_w + 8.0, row3_y, rem_w, btn_h)
+        home_actions.push(config_rect)
+        home_actions.push(quit_rect)
+        home_actions.push(studio_rect)
+    }
+
+    let min_x = start_x
+    let max_x = start_x + total_w
+    let min_y = bar_y - hover_lift
+    let max_y = bar_y + bar_h + hover_lift
+    if home_visible {
+        min_x = min_f64(min_x, home_panel_rect.x)
+        max_x = max_f64(max_x, home_panel_rect.right())
+        min_y = min_f64(min_y, home_panel_rect.y)
+        max_y = max_f64(max_y, home_panel_rect.bottom())
+    }
+    let content_bounds = Rect.new(min_x, min_y, max_x - min_x, max_y - min_y)
+
+    let rad = min_f64(cfg.corner_radius * scale, bar_h * 0.5)
+    let pill_rad = min_f64(max_f64(rad + 4.0, PILL_RADIUS * scale), bar_h * 0.5)
+
+    BarLayout {
+        surface_w,
+        surface_h,
+        bar_y,
+        bar_h,
+        bar_hide_offset,
+        search_visible,
+        dock_visible,
+        pill_visible,
+        telemetry_visible,
+        tray_visible,
+        ai_visible,
+        home_visible,
+        search_rect,
+        dock_rect,
+        pill_rect,
+        telemetry_rect,
+        tray_rect,
+        ai_rect,
+        home_panel_rect,
+        dock_base_items,
+        dock_items,
+        home_actions,
+        content_bounds,
+        corner_radius: rad,
+        pill_corner_radius: pill_rad,
+    }
+}
+
+pub fn compute_layout_v2(
+    screen: ScreenMetrics,
+    cfg: bloodshard_core.config.Config,
+    dock_count: u64,
+    has_media: bool,
+    item_hovers: [f64],
+    item_presses: [f64],
+    factors: ShardHoverFactors,
+) -> BarLayout {
+    compute_layout_v3(
+        screen,
+        cfg,
+        dock_count,
+        has_media,
+        0.0,
+        item_hovers,
+        item_presses,
+        factors,
+    )
+}
+
+/// Compatibility wrapper used by existing unit tests.
+pub fn compute_layout(
+    screen: ScreenMetrics,
+    cfg: bloodshard_core.config.Config,
+    dock_count: u64,
+    has_media: bool,
+    item_hovers: [f64],
+    item_presses: [f64],
+    pill_hover: f64,
+    telemetry_hover: f64,
+    ai_hover: f64,
+    home_open: f64,
+    bar_visibility: f64,
+) -> BarLayout {
+    compute_layout_v2(
+        screen,
+        cfg,
+        dock_count,
+        has_media,
+        item_hovers,
+        item_presses,
+        ShardHoverFactors {
+            search_hover: 0.0,
+            pill_hover,
+            telemetry_hover,
+            ai_hover,
+            tray_hover: 0.0,
+            home_open,
+            bar_visibility,
+        },
+    )
+}
+
+/// Hit-tests a logical pointer coordinate against all interactive shards and buttons.
+/// Transparent gaps between floating glass shards return `HitTarget.None`.
+pub fn hit_test(layout: BarLayout, px: f64, py: f64) -> HitTarget {
+    if layout.home_visible && layout.home_panel_rect.contains(px, py) {
+        for i in 0..layout.home_actions.len() {
+            if layout.home_actions[i].contains(px, py) {
+                return .HomeAction { index: i.to_u32() }
+            }
+        }
+        return .Pill
+    }
+
+    if layout.search_visible && layout.search_rect.contains(px, py) {
+        return .Search
+    }
+
+    if layout.dock_visible {
+        for i in 0..layout.dock_items.len() {
+            if layout.dock_items[i].contains(px, py) {
+                return .DockItem { index: i.to_u32() }
+            }
+        }
+        if layout.dock_rect.contains(px, py) {
+            for i in 0..layout.dock_items.len() {
+                let r = layout.dock_items[i]
+                if px >= r.x - 3.0 && px <= r.right() + 3.0 {
+                    return .DockItem { index: i.to_u32() }
+                }
+            }
+        }
+    }
+
+    if layout.pill_visible && layout.pill_rect.contains(px, py) {
+        return .Pill
+    }
+
+    if layout.telemetry_visible && layout.telemetry_rect.contains(px, py) {
+        return .Telemetry
+    }
+
+    if layout.tray_visible && layout.tray_rect.contains(px, py) {
+        return .Tray
+    }
+
+    if layout.ai_visible && layout.ai_rect.contains(px, py) {
+        return .AiLimits
+    }
+
+    .None
+}
+
+/// Returns the hit shard ID (0=Apps, 1=Pill, 2=Telemetry, 3=AI, 4=HomePanel, 5=Search, 6=Tray) or -1 on gap.
+pub fn hit_test_shard_id(layout: BarLayout, px: f64, py: f64) -> i32 {
+    if layout.home_visible && layout.home_panel_rect.contains(px, py) {
+        return 4i32
+    }
+    if layout.search_visible && layout.search_rect.contains(px, py) {
+        return 5i32
+    }
+    if layout.dock_visible {
+        for i in 0..layout.dock_items.len() {
+            if layout.dock_items[i].contains(px, py) {
+                return 0i32
+            }
+        }
+        if layout.dock_rect.contains(px, py) {
+            return 0i32
+        }
+    }
+    if layout.pill_visible && layout.pill_rect.contains(px, py) {
+        return 1i32
+    }
+    if layout.telemetry_visible && layout.telemetry_rect.contains(px, py) {
+        return 2i32
+    }
+    if layout.tray_visible && layout.tray_rect.contains(px, py) {
+        return 6i32
+    }
+    if layout.ai_visible && layout.ai_rect.contains(px, py) {
+        return 3i32
+    }
+    -1i32
+}
+
+/// Returns true if the point lies on any visible glass shard (false = click-through gap).
+pub fn is_interactive_point(layout: BarLayout, px: f64, py: f64) -> bool {
+    hit_test_shard_id(layout, px, py) >= 0i32
+}

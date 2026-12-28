@@ -1,0 +1,183 @@
+namespace bloodshard_core.motion
+
+/// Animation feel preset for tactile spring physics.
+@derive(Copy, Eq, Show)
+pub enum MotionPreset {
+    Snappy,
+    Smooth,
+    Calm,
+}
+
+/// Damped harmonic oscillator parameters.
+@derive(Copy, Show)
+pub struct SpringParams {
+    pub stiffness: f64
+    pub damping: f64
+}
+
+/// Interruptible 1D damped spring.
+/// Preserves momentum when `target` changes mid-flight and settles cleanly
+/// to exact `target` so the host compositor can sleep at 0% CPU.
+@derive(Copy, Show)
+pub struct Spring {
+    pub position: f64
+    pub velocity: f64
+    pub target: f64
+    pub stiffness: f64
+    pub damping: f64
+}
+
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+pub fn lerp_f64(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+pub fn MotionPreset.params(preset: MotionPreset) -> SpringParams {
+    match preset {
+        .Snappy => SpringParams { stiffness: 420.0, damping: 26.0 },
+        .Smooth => SpringParams { stiffness: 260.0, damping: 26.0 },
+        .Calm => SpringParams { stiffness: 300.0, damping: 36.0 },
+    }
+}
+
+/// Critically/lightly damped silky spring tuning dedicated to overlay morphing
+/// (Search Anything grow-out-of-icon open & close without harsh bounce or jump).
+pub fn MotionPreset.morph_params(preset: MotionPreset) -> SpringParams {
+    match preset {
+        .Snappy => SpringParams { stiffness: 320.0, damping: 32.0 },
+        .Smooth => SpringParams { stiffness: 210.0, damping: 26.0 },
+        .Calm => SpringParams { stiffness: 180.0, damping: 27.0 },
+    }
+}
+
+pub fn MotionPreset.to_u8(preset: MotionPreset) -> u8 {
+    match preset {
+        .Snappy => 0u8,
+        .Smooth => 1u8,
+        .Calm => 2u8,
+    }
+}
+
+pub fn MotionPreset.from_u8(code: u8) -> MotionPreset {
+    match code {
+        0u8 => .Snappy,
+        2u8 => .Calm,
+        _ => .Smooth,
+    }
+}
+
+pub fn MotionPreset.next(preset: MotionPreset) -> MotionPreset {
+    match preset {
+        .Snappy => .Smooth,
+        .Smooth => .Calm,
+        .Calm => .Snappy,
+    }
+}
+
+pub fn Spring.new(initial: f64, preset: MotionPreset) -> Spring {
+    let p = preset.params()
+    Spring {
+        position: initial,
+        velocity: 0.0,
+        target: initial,
+        stiffness: p.stiffness,
+        damping: p.damping,
+    }
+}
+
+pub fn Spring.with_params(initial: f64, stiffness: f64, damping: f64) -> Spring {
+    Spring {
+        position: initial,
+        velocity: 0.0,
+        target: initial,
+        stiffness: if stiffness > 1.0 { stiffness } else { 1.0 },
+        damping: if damping > 0.1 { damping } else { 0.1 },
+    }
+}
+
+pub fn Spring.set_target(mut s: Spring, target: f64) {
+    s.target = target
+}
+
+pub fn Spring.set_preset(mut s: Spring, preset: MotionPreset) {
+    let p = preset.params()
+    s.stiffness = p.stiffness
+    s.damping = p.damping
+}
+
+/// Applies custom stiffness/damping when > 0.0, falling back to `preset` otherwise.
+pub fn Spring.set_tuned(mut s: Spring, preset: MotionPreset, custom_stiffness: f64, custom_damping: f64) {
+    let p = preset.params()
+    s.stiffness = if custom_stiffness > 0.0 {
+        clamp_f64(custom_stiffness, 40.0, 1200.0)
+    } else {
+        p.stiffness
+    }
+    s.damping = if custom_damping > 0.0 {
+        clamp_f64(custom_damping, 5.0, 100.0)
+    } else {
+        p.damping
+    }
+}
+
+pub fn Spring.snap(mut s: Spring, value: f64) {
+    s.position = value
+    s.target = value
+    s.velocity = 0.0
+}
+
+pub fn Spring.impulse(mut s: Spring, delta_v: f64) {
+    s.velocity = s.velocity + delta_v
+}
+
+pub fn Spring.is_settled(s: Spring) -> bool {
+    abs_f64(s.target - s.position) <= 0.0005 && abs_f64(s.velocity) <= 0.005
+}
+
+/// Advances the spring by `dt` seconds using substepped semi-implicit Euler
+/// integration so high stiffness or frame hitches stay unconditionally stable.
+pub fn Spring.step(mut s: Spring, dt: f64) {
+    if dt <= 0.0 {
+        return
+    }
+    if s.is_settled() {
+        s.position = s.target
+        s.velocity = 0.0
+        return
+    }
+
+    // Clamp frame delta to prevent huge jumps after system sleep/suspend.
+    let clamped_dt = if dt > 0.05 { 0.05 } else { dt }
+    let max_substep = 0.004
+
+    // Substep loop
+    loop (rem: f64 = clamped_dt) {
+        if rem <= 0.0 {
+            break
+        }
+        let h = if rem > max_substep { max_substep } else { rem }
+        let disp = s.position - s.target
+        let accel = (-s.stiffness * disp) - (s.damping * s.velocity)
+        s.velocity = s.velocity + accel * h
+        s.position = s.position + s.velocity * h
+        continue(rem - h)
+    }
+
+    if s.is_settled() {
+        s.position = s.target
+        s.velocity = 0.0
+    }
+}

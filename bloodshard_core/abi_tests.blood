@@ -1,0 +1,215 @@
+namespace bloodshard_core.abi
+
+test "all 29 repr(C) ABI v3 structs match exact byte sizes in bloodshard_abi.h" {
+    assert std.mem.size_of<BsColor>() == 16u64
+    assert std.mem.size_of<BsRect>() == 20u64
+    assert std.mem.size_of<BsConfig>() == 28u64
+    assert std.mem.size_of<BsConfigV2>() == 100u64
+    assert std.mem.size_of<BsConfigV3>() == 112u64
+    assert std.mem.size_of<BsScreenMetrics>() == 20u64
+    assert std.mem.size_of<BsTelemetryIn>() == 32u64
+    assert std.mem.size_of<BsMediaIn>() == 8u64
+    assert std.mem.size_of<BsAiLimitsIn>() == 12u64
+    assert std.mem.size_of<BsAppItemIn>() == 16u64
+    assert std.mem.size_of<BsPalette>() == 192u64
+    assert std.mem.size_of<BsShardRender>() == 68u64
+    assert std.mem.size_of<BsAppItemRender>() == 72u64
+    assert std.mem.size_of<BsPillRender>() == 236u64
+    assert std.mem.size_of<BsTelemetryRender>() == 96u64
+    assert std.mem.size_of<BsAiRender>() == 48u64
+    assert std.mem.size_of<BsSurfaceBounds>() == 24u64
+    assert std.mem.size_of<BsAction>() == 16u64
+    assert std.mem.size_of<BsLauncherState>() == 24u64
+    assert std.mem.size_of<BsLauncherHit>() == 24u64
+    assert std.mem.size_of<BsStudioState>() == 12u64
+    assert std.mem.size_of<BsShardLayoutOverride>() == 24u64
+    assert std.mem.size_of<BsSnapGuide>() == 20u64
+    assert std.mem.size_of<BsEditState>() == 20u64
+    assert std.mem.size_of<BsAudioInput>() == 12u64
+    assert std.mem.size_of<BsAudioRender>() == 28u64
+    assert std.mem.size_of<BsNetworkRender>() == 88u64
+    assert std.mem.size_of<BsColorPreview>() == 16u64
+    assert std.mem.size_of<BsPillEventState>() == 16u64
+}
+
+test "C ABI v3 end-to-end configv3 edit_mode audio network launcher_v3 pill_event and shutdown" {
+    assert bs_abi_version() == 3u32
+
+    let h = bs_init()
+    assert h != 0u64
+    defer bs_shutdown(h)
+
+    assert bs_is_animating(h) == 0i32
+    assert bs_should_suppress_hotkey(h) == 0u8
+
+    // ConfigV3 defaults (opt-in flags OFF by default!) + TOML v3 roundtrip
+    let cfg3 = BsConfigV3 {
+        bar_position: 0u32,
+        theme: 0u32,
+        motion_preset: 0u32,
+        show_apps: 0u8,
+        show_pill: 0u8,
+        show_telemetry: 0u8,
+        show_ai: 0u8,
+        reduced_motion: 0u8,
+        auto_hide_fullscreen: 0u8,
+        show_search_shard: 0u8,
+        clock_24h: 0u8,
+        accent_r: 0u8,
+        accent_g: 0u8,
+        accent_b: 0u8,
+        use_wallpaper_accent: 0u8,
+        glass_opacity: 0.0f32,
+        wallpaper_tint_strength: 0.0f32,
+        corner_radius: 0.0f32,
+        border_glow: 0.0f32,
+        monitor_mode: 0u32,
+        target_monitor: 0u32,
+        edge_margin: 0.0f32,
+        horizontal_offset: 0.0f32,
+        bar_scale: 0.0f32,
+        shard_spacing: 0.0f32,
+        custom_stiffness: 0.0f32,
+        custom_damping: 0.0f32,
+        hover_lift: 0.0f32,
+        clock_show_seconds: 0u8,
+        show_cpu: 0u8,
+        show_ram: 0u8,
+        show_gpu: 0u8,
+        temp_warn_c: 0.0f32,
+        temp_crit_c: 0.0f32,
+        launcher_hotkey: 0u32,
+        suppress_hotkey_in_game: 0u8,
+        auto_hide_in_fullscreen_game: 0u8,
+        index_games: 0u8,
+        index_apps: 0u8,
+        index_windows: 0u8,
+        index_commands: 0u8,
+        search_morph_anim: 0u8,
+        audio_reactive_pill: 0u8,
+        thermal_pulse_glow: 0u8,
+        show_network_stats: 0u8,
+        auto_switch_profiles: 0u8,
+        single_monitor_prtsc: 0u8,
+        screenshot_flyin_enabled: 0u8,
+        edit_mode_snap: 0u8,
+        _pad0: 0u8,
+        _pad1: 0u8,
+        edit_mode_snap_px: 0.0f32,
+    }
+    assert bs_get_config_v3(h, mut cfg3) == 1i32
+    assert cfg3.auto_switch_profiles == 0u8
+    assert cfg3.single_monitor_prtsc == 0u8
+    assert cfg3.audio_reactive_pill == 1u8
+    assert cfg3.edit_mode_snap == 1u8
+
+    cfg3.search_morph_anim = 1u8
+    cfg3.edit_mode_snap_px = 16.0f32
+    assert bs_set_config_v3(h, cfg3) == 1i32
+
+    let toml_buf = std.Vec.filled<u8>(4096u64, 0u8)
+    let written = bs_serialize_toml_config_v3(h, mut toml_buf.view_of_mut())
+    assert written > 150u32
+    assert bs_reset_config(h) == 1i32
+    assert bs_parse_toml_config_v3(h, toml_buf.view_of()[0..written.to_u64()]) == 1i32
+    assert bs_get_config_v3(h, mut cfg3) == 1i32
+    assert cfg3.search_morph_anim == 1u8
+
+    // Audio-reactive + Network sparkline + Pill Event
+    let ain = BsAudioInput {
+        master_vol: 0.7f32,
+        audio_peak: 0.8f32,
+        mic_muted: 1u8,
+        solo_comms_active: 1u8,
+        device_count: 2u8,
+        session_count: 3u8,
+    }
+    assert bs_set_audio_state(h, ain) == 1i32
+    assert bs_set_network_stats(h, 24.5f32, 310.0f32, 42.0f32, 1u8) == 1i32
+    assert bs_pill_push_event(h, 1u8, 6.0f32, 225u8, 29u8, 72u8) == 1i32
+
+    for _ in 0..10 {
+        assert bs_tick(h, 1.0f32 / 60.0f32) == 1i32
+    }
+
+    let aout = BsAudioRender {
+        bars: [0.0f32, 0.0, 0.0, 0.0, 0.0],
+        rim_glow: 0.0f32,
+        mic_muted: 0u8,
+        solo_comms_active: 0u8,
+        reactive_active: 0u8,
+        _pad0: 0u8,
+    }
+    assert bs_get_audio_render(h, mut aout) == 1i32
+    assert aout.reactive_active == 1u8
+    assert aout.mic_muted == 1u8
+    assert aout.bars[2] > 0.1f32
+
+    let nout = BsNetworkRender {
+        ping_ms: 0.0f32,
+        down_mbps: 0.0f32,
+        up_mbps: 0.0f32,
+        sparkline: [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        sample_count: 0u32,
+        thermal_pulse: 0.0f32,
+        online: 0u8,
+        _pad: [0u8, 0u8, 0u8],
+    }
+    assert bs_get_network_render(h, mut nout) == 1i32
+    assert nout.online == 1u8
+    assert nout.sample_count == 1u32
+
+    let pev = BsPillEventState {
+        active: 0u8,
+        kind: 0u8,
+        accent_r: 0u8,
+        accent_g: 0u8,
+        accent_b: 0u8,
+        _pad: [0u8, 0u8, 0u8],
+        expand_progress: 0.0f32,
+        remaining_secs: 0.0f32,
+    }
+    assert bs_pill_get_event_state(h, mut pev) == 1i32
+    assert pev.active == 1u8
+    assert pev.kind == 1u8
+    assert bs_pill_clear_event(h) == 1i32
+
+    // Launcher v3: frecency, color swatch, morph rect
+    let q_hex = std.bytes.of_str("#E11D48")
+    assert bs_launcher_set_query(h, q_hex.view_of()) == 1i32
+    let cp = BsColorPreview { valid: 0u8, r: 0u8, g: 0u8, b: 0u8, h: 0.0f32, s: 0.0f32, l: 0.0f32 }
+    assert bs_launcher_get_color_preview(h, mut cp) == 1i32
+    assert cp.valid == 1u8 && cp.r == 225u8 && cp.g == 29u8 && cp.b == 72u8
+
+    assert bs_launcher_record_launch(h, 999u64) == 1i32
+    assert bs_launcher_set_origin_rect(h, 400.0f32, 900.0f32, 52.0f32, 52.0f32) == 1i32
+    let mr = BsRect { x: 0.0f32, y: 0.0f32, w: 0.0f32, h: 0.0f32, radius: 0.0f32 }
+    let mrad = 0.0f32
+    let malp = 0.0f32
+    assert bs_launcher_get_morph_rect(h, 640.0f32, 300.0f32, 640.0f32, 460.0f32, mut mr, mut mrad, mut malp) == 1i32
+
+    // Edit Mode: activate, select, nudge, override, reset
+    assert bs_edit_set_active(h, 1u8) == 1i32
+    assert bs_edit_select_shard(h, 2i32) == 1i32
+    assert bs_edit_nudge(h, 10.0f32, -5.0f32) == 1i32
+    let ov = BsShardLayoutOverride {
+        shard_id: 0u32,
+        monitor_index: 0u32,
+        x: 0.0f32,
+        y: 0.0f32,
+        fused_group: -1i32,
+        has_custom_pos: 0u8,
+        _pad: [0u8, 0u8, 0u8],
+    }
+    assert bs_edit_get_shard_override(h, 2u32, mut ov) == 1i32
+    assert ov.has_custom_pos == 1u8
+    assert bs_edit_reset_layout(h) == 1i32
+    assert bs_edit_get_shard_override(h, 2u32, mut ov) == 1i32
+    assert ov.has_custom_pos == 0u8
+
+    // Studio Tab 5 (Profiles & Edit)
+    assert bs_studio_set_tab(h, 5u32) == 1i32
+    let sst = BsStudioState { open: 0u8, _pad0: 0u8, _pad1: 0u8, _pad2: 0u8, open_progress: 0.0f32, active_tab: 0u32 }
+    assert bs_studio_get_state(h, mut sst) == 1i32
+    assert sst.active_tab == 5u32
+}

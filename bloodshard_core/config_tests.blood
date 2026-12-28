@@ -1,0 +1,190 @@
+namespace bloodshard_core.config
+
+test "default config enables safe try_mode game hotkey suppression and all shards" {
+    let c = Config.default()
+    assert c.try_mode
+    assert c.position == .Bottom
+    assert c.theme == .Dark
+    assert c.motion == .Smooth
+    assert c.show_search_shard
+    assert c.show_dock
+    assert c.show_pill
+    assert c.show_telemetry
+    assert c.show_ai_limits
+    assert c.suppress_hotkey_in_game
+    assert c.auto_hide_fullscreen
+    assert !c.auto_switch_profiles
+    assert !c.single_monitor_prtsc
+    assert c.screenshot_flyin_enabled
+    assert c.audio_reactive_pill
+    assert c.thermal_pulse_glow
+    assert c.show_network_stats
+    assert c.edit_mode_snap
+    assert c.edit_mode_snap_px == 12.0
+    assert c.search_morph_anim == 0u8
+    assert c.monitor_mode == .Primary
+    assert c.launcher_hotkey == .AltSpace
+}
+
+test "parse_toml handles v1 and v2 sections comments and overrides" {
+    let src = """
+# User BloodShard v0.02 config
+[bar]
+position = "top" # float at top edge
+theme = "light"
+motion = "snappy"
+margin = 16.0
+shard_gap = 14.0
+glass_opacity = 0.78
+
+[glass]
+accent_r = 16
+accent_g = 185
+accent_b = 129
+use_wallpaper_accent = true
+wallpaper_tint_strength = 0.60
+corner_radius = 22.0
+border_glow = 0.80
+
+[displays]
+monitor_mode = "all"
+target_monitor = 2
+horizontal_offset = -45.0
+bar_scale = 1.20
+
+[motion]
+custom_stiffness = 380.0
+custom_damping = 28.0
+hover_lift = 9.0
+
+[shards]
+search = false
+dock = true
+pill = true
+telemetry = false
+ai_limits = true
+clock_24h = false
+clock_show_seconds = true
+
+[telemetry]
+show_cpu = true
+show_ram = false
+show_gpu = true
+temp_warn_c = 70.0
+temp_crit_c = 85.0
+
+[launcher]
+hotkey = "ctrl_space"
+suppress_hotkey_in_game = true
+index_games = true
+index_apps = true
+index_windows = false
+index_commands = true
+
+[ai]
+source = "https"
+endpoint = "https://example.local/limits.json"
+"""
+    let c = parse_toml(src)
+    assert c.position == .Top
+    assert c.theme == .Light
+    assert c.motion == .Snappy
+    assert c.accent_r == 16u8 && c.accent_g == 185u8 && c.accent_b == 129u8
+    assert c.use_wallpaper_accent
+    assert c.corner_radius == 22.0
+    assert c.monitor_mode == .All
+    assert c.target_monitor == 2u32
+    assert c.horizontal_offset == -45.0
+    assert c.bar_scale == 1.20
+    assert c.custom_stiffness == 380.0
+    assert c.custom_damping == 28.0
+    assert c.hover_lift == 9.0
+    assert !c.show_search_shard
+    assert !c.show_telemetry
+    assert !c.clock_24h
+    assert c.clock_show_seconds
+    assert !c.show_ram
+    assert c.temp_warn_c == 70.0
+    assert c.temp_crit_c == 85.0
+    assert c.launcher_hotkey == .CtrlSpace
+    assert c.suppress_hotkey_in_game
+    assert !c.index_windows
+    assert c.ai_source == .Https
+    assert c.ai_endpoint == "https://example.local/limits.json"
+}
+
+test "toml v2 round-trip preserves all studio settings" {
+    let orig = Config.default()
+    orig.position = .Top
+    orig.theme = .Light
+    orig.motion = .Calm
+    orig.accent_r = 56u8
+    orig.accent_g = 189u8
+    orig.accent_b = 248u8
+    orig.wallpaper_tint_strength = 0.55
+    orig.corner_radius = 24.0
+    orig.border_glow = 0.70
+    orig.monitor_mode = .Specific
+    orig.target_monitor = 1u32
+    orig.bar_margin = 18.0
+    orig.horizontal_offset = 25.0
+    orig.bar_scale = 1.15
+    orig.shard_gap = 12.0
+    orig.glass_opacity = 0.75
+    orig.hover_lift = 8.0
+    orig.clock_24h = false
+    orig.clock_show_seconds = true
+    orig.temp_warn_c = 72.0
+    orig.temp_crit_c = 86.0
+    orig.launcher_hotkey = .WinSpace
+    orig.ai_source = .Https
+    orig.ai_endpoint = "https://localhost:8080/ai.json"
+
+    let text = orig.to_toml()
+    let parsed = parse_toml(text)
+    assert parsed.position == orig.position
+    assert parsed.theme == orig.theme
+    assert parsed.motion == orig.motion
+    assert parsed.accent_r == orig.accent_r
+    assert parsed.accent_g == orig.accent_g
+    assert parsed.accent_b == orig.accent_b
+    assert parsed.corner_radius == orig.corner_radius
+    assert parsed.monitor_mode == orig.monitor_mode
+    assert parsed.target_monitor == orig.target_monitor
+    assert parsed.horizontal_offset == orig.horizontal_offset
+    assert parsed.bar_scale == orig.bar_scale
+    assert parsed.hover_lift == orig.hover_lift
+    assert parsed.clock_24h == orig.clock_24h
+    assert parsed.clock_show_seconds == orig.clock_show_seconds
+    assert parsed.temp_warn_c == orig.temp_warn_c
+    assert parsed.temp_crit_c == orig.temp_crit_c
+    assert parsed.launcher_hotkey == orig.launcher_hotkey
+    assert parsed.ai_endpoint == orig.ai_endpoint
+}
+
+test "validation clamps out-of-range values and keeps at least one shard visible" {
+    let src = """
+[bar]
+margin = 500.0
+shard_gap = 0.0
+glass_opacity = 0.05
+
+[displays]
+bar_scale = 5.0
+horizontal_offset = 9999.0
+
+[shards]
+search = false
+dock = false
+pill = false
+telemetry = false
+ai_limits = false
+"""
+    let c = parse_toml(src)
+    assert c.bar_margin == 48.0
+    assert c.shard_gap == 4.0
+    assert c.glass_opacity == 0.35
+    assert c.bar_scale == 1.5
+    assert c.horizontal_offset == 400.0
+    assert c.show_pill
+}

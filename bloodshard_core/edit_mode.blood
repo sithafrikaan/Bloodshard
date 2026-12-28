@@ -1,0 +1,580 @@
+namespace bloodshard_core.edit_mode
+
+/// Number of shard override slots indexed by BS_SHARD_* (0..6).
+pub const SHARD_SLOT_COUNT: u64 = 7u64
+
+/// Distance threshold (DIPs) within which dragging a shard onto a neighbor fuses them.
+pub const FUSE_THRESHOLD_PX: f64 = 4.0
+
+/// Alignment rail orientation.
+@derive(Copy, Eq, Show)
+pub enum GuideOrientation {
+    Vertical,
+    Horizontal,
+}
+
+/// Visual kind of magnetic snap alignment guide.
+@derive(Copy, Eq, Show)
+pub enum GuideKind {
+    ShardEdge,
+    Centerline,
+    ScreenEdge,
+    FuseTarget,
+}
+
+/// Live alignment guide emitted during Interactive Edit Mode drags.
+@derive(Copy, Show)
+pub struct SnapGuide {
+    pub x1: f64
+    pub y1: f64
+    pub x2: f64
+    pub y2: f64
+    pub orientation: GuideOrientation
+    pub kind: GuideKind
+}
+
+/// Per-shard detached / custom-positioned / fused layout override.
+@derive(Copy, Show)
+pub struct ShardOverride {
+    pub shard_id: u32
+    pub monitor_index: u32
+    pub x: f64
+    pub y: f64
+    pub fused_group: i32
+    pub has_custom_pos: bool
+}
+
+/// Complete Interactive Edit Mode state for dragging, snapping, detaching, fusing, and nudging shards.
+@derive(Show)
+pub struct EditModeState {
+    pub active: bool
+    pub dragging: bool
+    pub snap_enabled: bool
+    pub snap_threshold: f64
+    pub selected_shard: i32
+    pub drag_x: f64
+    pub drag_y: f64
+    pub grab_offset_x: f64
+    pub grab_offset_y: f64
+    pub overrides: Vec<ShardOverride>
+    pub guides: Vec<SnapGuide>
+}
+
+pub fn GuideOrientation.to_u8(o: GuideOrientation) -> u8 {
+    match o {
+        .Vertical => 0u8,
+        .Horizontal => 1u8,
+    }
+}
+
+pub fn GuideKind.to_u8(k: GuideKind) -> u8 {
+    match k {
+        .ShardEdge => 0u8,
+        .Centerline => 1u8,
+        .ScreenEdge => 2u8,
+        .FuseTarget => 3u8,
+    }
+}
+
+pub fn ShardOverride.default_for(shard_id: u32) -> ShardOverride {
+    ShardOverride {
+        shard_id,
+        monitor_index: 0u32,
+        x: 0.0,
+        y: 0.0,
+        fused_group: -1i32,
+        has_custom_pos: false,
+    }
+}
+
+pub fn EditModeState.new(snap_enabled: bool, snap_threshold: f64) -> EditModeState {
+    let overrides: Vec<ShardOverride> = []
+    for i in 0..SHARD_SLOT_COUNT {
+        overrides.push(ShardOverride.default_for(i.to_u32()))
+    }
+    EditModeState {
+        active: false,
+        dragging: false,
+        snap_enabled,
+        snap_threshold: bloodshard_core.motion.clamp_f64(snap_threshold, 2.0, 40.0),
+        selected_shard: -1i32,
+        drag_x: 0.0,
+        drag_y: 0.0,
+        grab_offset_x: 0.0,
+        grab_offset_y: 0.0,
+        overrides,
+        guides: [],
+    }
+}
+
+priv fn is_editable_shard(shard_id: i32) -> bool {
+    shard_id >= 0i32 && shard_id < 6i32 && shard_id != 4i32
+}
+
+pub fn EditModeState.set_active(mut es: EditModeState, active: bool) {
+    es.active = active
+    if !active {
+        es.dragging = false
+        es.guides.clear()
+    }
+}
+
+pub fn EditModeState.set_snap_config(mut es: EditModeState, snap_enabled: bool, snap_px: f64) {
+    es.snap_enabled = snap_enabled
+    es.snap_threshold = bloodshard_core.motion.clamp_f64(snap_px, 2.0, 40.0)
+}
+
+pub fn EditModeState.select_shard(mut es: EditModeState, shard_id: i32) {
+    if is_editable_shard(shard_id) {
+        es.selected_shard = shard_id
+    } else {
+        es.selected_shard = -1i32
+    }
+}
+
+pub fn EditModeState.set_override(mut es: EditModeState, ov: ShardOverride) {
+    let idx = ov.shard_id.to_u64()
+    if idx < es.overrides.len() && is_editable_shard(ov.shard_id.to_i32()) {
+        es.overrides[idx] = ov
+    }
+}
+
+pub fn EditModeState.get_override(es: EditModeState, shard_id: u32) -> ShardOverride {
+    let idx = shard_id.to_u64()
+    if idx < es.overrides.len() {
+        es.overrides[idx]
+    } else {
+        ShardOverride.default_for(shard_id)
+    }
+}
+
+pub fn EditModeState.reset_layout(mut es: EditModeState) {
+    es.dragging = false
+    es.guides.clear()
+    for i in 0..es.overrides.len() {
+        es.overrides[i] = ShardOverride.default_for(i.to_u32())
+    }
+}
+
+pub fn EditModeState.begin_drag(
+    mut es: EditModeState,
+    shard_id: i32,
+    shard_rect: bloodshard_core.layout.Rect,
+    pointer_x: f64,
+    pointer_y: f64,
+) -> bool {
+    if !es.active || !is_editable_shard(shard_id) || shard_rect.is_empty() {
+        return false
+    }
+    es.selected_shard = shard_id
+    es.dragging = true
+    es.drag_x = shard_rect.x
+    es.drag_y = shard_rect.y
+    es.grab_offset_x = pointer_x - shard_rect.x
+    es.grab_offset_y = pointer_y - shard_rect.y
+    es.guides.clear()
+    true
+}
+
+pub fn EditModeState.end_drag(mut es: EditModeState) {
+    es.dragging = false
+    es.guides.clear()
+}
+
+priv fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn max_f64(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+/// Evaluates whether two shard rects are flush-adjacent enough to fuse into one continuous capsule.
+priv fn are_fuse_adjacent(a: bloodshard_core.layout.Rect, b: bloodshard_core.layout.Rect) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return false
+    }
+    let dy = bloodshard_core.motion.abs_f64(a.y - b.y)
+    if dy > 8.0 {
+        return false
+    }
+    let gap_ab = bloodshard_core.motion.abs_f64(b.x - a.right())
+    let gap_ba = bloodshard_core.motion.abs_f64(a.x - b.right())
+    gap_ab <= FUSE_THRESHOLD_PX || gap_ba <= FUSE_THRESHOLD_PX
+}
+
+/// Updates `fused_group` IDs for all editable shards based on current effective rects.
+/// Shards touching within `FUSE_THRESHOLD_PX` share a `fused_group >= 0`;
+/// standalone shards get `fused_group = -1` (matching `BsShardLayoutOverride` ABI v3).
+pub fn EditModeState.recompute_fused_groups(mut es: EditModeState, rects: [bloodshard_core.layout.Rect]) {
+    let n = if rects.len() < es.overrides.len() { rects.len() } else { es.overrides.len() }
+    for i in 0..n {
+        es.overrides[i].fused_group = -1i32
+    }
+
+    let next_group = 0i32
+    for i in 0..n {
+        if !is_editable_shard(i.to_i32()) || rects[i].is_empty() || es.overrides[i].fused_group >= 0i32 {
+            continue
+        }
+        // Check if shard i has any flush neighbor on the same monitor.
+        let has_neighbor = for j in (i + 1u64)..n {
+            if !is_editable_shard(j.to_i32()) || rects[j].is_empty() {
+                continue
+            }
+            if es.overrides[i].monitor_index != es.overrides[j].monitor_index {
+                continue
+            }
+            if are_fuse_adjacent(rects[i], rects[j]) {
+                break true
+            }
+        } else {
+            false
+        }
+        if !has_neighbor {
+            continue
+        }
+
+        // Flood-fill connected fuse component.
+        es.overrides[i].fused_group = next_group
+        let changed = true
+        while changed {
+            changed = false
+            for a in 0..n {
+                if es.overrides[a].fused_group != next_group {
+                    continue
+                }
+                for b in 0..n {
+                    if a == b || !is_editable_shard(b.to_i32()) || rects[b].is_empty() || es.overrides[b].fused_group >= 0i32 {
+                        continue
+                    }
+                    if es.overrides[a].monitor_index != es.overrides[b].monitor_index {
+                        continue
+                    }
+                    if are_fuse_adjacent(rects[a], rects[b]) {
+                        es.overrides[b].fused_group = next_group
+                        changed = true
+                    }
+                }
+            }
+        }
+        next_group = next_group + 1i32
+    }
+}
+
+/// Parameters for a live drag step.
+@derive(Copy, Show)
+pub struct DragParams {
+    pub raw_x: f64
+    pub raw_y: f64
+    pub surface_w: f64
+    pub surface_h: f64
+    pub shard_spacing: f64
+    pub bypass_snap: bool
+}
+
+/// Moves the currently dragged shard to `(raw_x, raw_y)` with optional magnetic snapping,
+/// emitting live alignment guides and updating fuse/unfuse groups.
+pub fn EditModeState.drag_to(
+    mut es: EditModeState,
+    rects: [bloodshard_core.layout.Rect],
+    params: DragParams,
+) -> bool {
+    if !es.active || !es.dragging || !is_editable_shard(es.selected_shard) {
+        return false
+    }
+    let idx = es.selected_shard.to_u64()
+    if idx >= rects.len() || idx >= es.overrides.len() || rects[idx].is_empty() {
+        return false
+    }
+
+    let w = rects[idx].w
+    let h = rects[idx].h
+    let pad = 6.0
+    let max_x = max_f64(pad, params.surface_w - w - pad)
+    let max_y = max_f64(pad, params.surface_h - h - pad)
+    let target_x = params.raw_x - es.grab_offset_x
+    let target_y = params.raw_y - es.grab_offset_y
+    let x = bloodshard_core.motion.clamp_f64(target_x, pad, max_x)
+    let y = bloodshard_core.motion.clamp_f64(target_y, pad, max_y)
+
+    es.guides.clear()
+
+    if es.snap_enabled && !params.bypass_snap {
+        let thresh = es.snap_threshold
+        let best_dx = thresh + 1.0
+        let snap_x = x
+        let has_x_guide = false
+        let x_guide = SnapGuide { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0, orientation: .Vertical, kind: .ScreenEdge }
+
+        let best_dy = thresh + 1.0
+        let snap_y = y
+        let has_y_guide = false
+        let y_guide = SnapGuide { x1: 0.0, y1: 0.0, x2: 0.0, y2: 0.0, orientation: .Horizontal, kind: .ScreenEdge }
+
+        // 1. Work-area horizontal centerline & edges
+        let screen_cx = params.surface_w * 0.5
+        let cand_cx = screen_cx - (w * 0.5)
+        let d_cx = bloodshard_core.motion.abs_f64(x - cand_cx)
+        if d_cx <= thresh && d_cx < best_dx {
+            best_dx = d_cx
+            snap_x = cand_cx
+            has_x_guide = true
+            x_guide = SnapGuide {
+                x1: screen_cx,
+                y1: 0.0,
+                x2: screen_cx,
+                y2: params.surface_h,
+                orientation: .Vertical,
+                kind: .Centerline,
+            }
+        }
+
+        let d_left = bloodshard_core.motion.abs_f64(x - 10.0)
+        if d_left <= thresh && d_left < best_dx {
+            best_dx = d_left
+            snap_x = 10.0
+            has_x_guide = true
+            x_guide = SnapGuide {
+                x1: 10.0,
+                y1: 0.0,
+                x2: 10.0,
+                y2: params.surface_h,
+                orientation: .Vertical,
+                kind: .ScreenEdge,
+            }
+        }
+
+        let right_edge_x = params.surface_w - 10.0 - w
+        let d_right = bloodshard_core.motion.abs_f64(x - right_edge_x)
+        if d_right <= thresh && d_right < best_dx {
+            best_dx = d_right
+            snap_x = right_edge_x
+            has_x_guide = true
+            x_guide = SnapGuide {
+                x1: params.surface_w - 10.0,
+                y1: 0.0,
+                x2: params.surface_w - 10.0,
+                y2: params.surface_h,
+                orientation: .Vertical,
+                kind: .ScreenEdge,
+            }
+        }
+
+        // 2. Sibling shard edge snapping, spaced gap snapping, and flush fuse target snapping
+        let my_mon = es.overrides[idx].monitor_index
+        for j in 0..rects.len() {
+            if j == idx || !is_editable_shard(j.to_i32()) || rects[j].is_empty() {
+                continue
+            }
+            if j < es.overrides.len() && es.overrides[j].monitor_index != my_mon {
+                continue
+            }
+            let other = rects[j]
+            let span_y1 = min_f64(y, other.y) - 8.0
+            let span_y2 = max_f64(y + h, other.bottom()) + 8.0
+            let span_x1 = min_f64(x, other.x) - 8.0
+            let span_x2 = max_f64(x + w, other.right()) + 8.0
+            let same_row = bloodshard_core.motion.abs_f64(y - other.y) <= (thresh + 10.0)
+
+            // Horizontal fuse (flush within FUSE_THRESHOLD_PX) has priority when on same row!
+            if same_row {
+                let fuse_right_x = other.right()
+                let d_fr = bloodshard_core.motion.abs_f64(x - fuse_right_x)
+                if d_fr <= FUSE_THRESHOLD_PX && d_fr <= best_dx {
+                    best_dx = d_fr
+                    snap_x = fuse_right_x
+                    has_x_guide = true
+                    x_guide = SnapGuide {
+                        x1: other.right(),
+                        y1: span_y1,
+                        x2: other.right(),
+                        y2: span_y2,
+                        orientation: .Vertical,
+                        kind: .FuseTarget,
+                    }
+                }
+
+                let fuse_left_x = other.x - w
+                let d_fl = bloodshard_core.motion.abs_f64(x - fuse_left_x)
+                if d_fl <= FUSE_THRESHOLD_PX && d_fl <= best_dx {
+                    best_dx = d_fl
+                    snap_x = fuse_left_x
+                    has_x_guide = true
+                    x_guide = SnapGuide {
+                        x1: other.x,
+                        y1: span_y1,
+                        x2: other.x,
+                        y2: span_y2,
+                        orientation: .Vertical,
+                        kind: .FuseTarget,
+                    }
+                }
+            }
+
+            // Spaced shard-gap snap (right of neighbor + shard_spacing, left of neighbor - shard_spacing)
+            let gap_right_x = other.right() + params.shard_spacing
+            let d_gr = bloodshard_core.motion.abs_f64(x - gap_right_x)
+            if d_gr <= thresh && d_gr < best_dx {
+                best_dx = d_gr
+                snap_x = gap_right_x
+                has_x_guide = true
+                x_guide = SnapGuide {
+                    x1: gap_right_x,
+                    y1: span_y1,
+                    x2: gap_right_x,
+                    y2: span_y2,
+                    orientation: .Vertical,
+                    kind: .ShardEdge,
+                }
+            }
+
+            let gap_left_x = other.x - params.shard_spacing - w
+            let d_gl = bloodshard_core.motion.abs_f64(x - gap_left_x)
+            if d_gl <= thresh && d_gl < best_dx {
+                best_dx = d_gl
+                snap_x = gap_left_x
+                has_x_guide = true
+                x_guide = SnapGuide {
+                    x1: other.x - params.shard_spacing,
+                    y1: span_y1,
+                    x2: other.x - params.shard_spacing,
+                    y2: span_y2,
+                    orientation: .Vertical,
+                    kind: .ShardEdge,
+                }
+            }
+
+            // Left/Right/Center X alignment with sibling
+            let d_al = bloodshard_core.motion.abs_f64(x - other.x)
+            if d_al <= thresh && d_al < best_dx {
+                best_dx = d_al
+                snap_x = other.x
+                has_x_guide = true
+                x_guide = SnapGuide {
+                    x1: other.x,
+                    y1: span_y1,
+                    x2: other.x,
+                    y2: span_y2,
+                    orientation: .Vertical,
+                    kind: .ShardEdge,
+                }
+            }
+
+            let d_ar = bloodshard_core.motion.abs_f64((x + w) - other.right())
+            if d_ar <= thresh && d_ar < best_dx {
+                best_dx = d_ar
+                snap_x = other.right() - w
+                has_x_guide = true
+                x_guide = SnapGuide {
+                    x1: other.right(),
+                    y1: span_y1,
+                    x2: other.right(),
+                    y2: span_y2,
+                    orientation: .Vertical,
+                    kind: .ShardEdge,
+                }
+            }
+
+            // Vertical Y alignment with sibling (top edge, bottom edge, centerline)
+            let d_yt = bloodshard_core.motion.abs_f64(y - other.y)
+            if d_yt <= thresh && d_yt < best_dy {
+                best_dy = d_yt
+                snap_y = other.y
+                has_y_guide = true
+                y_guide = SnapGuide {
+                    x1: span_x1,
+                    y1: other.y,
+                    x2: span_x2,
+                    y2: other.y,
+                    orientation: .Horizontal,
+                    kind: .ShardEdge,
+                }
+            }
+
+            let d_yc = bloodshard_core.motion.abs_f64((y + h * 0.5) - other.center_y())
+            if d_yc <= thresh && d_yc < best_dy {
+                best_dy = d_yc
+                snap_y = other.center_y() - h * 0.5
+                has_y_guide = true
+                y_guide = SnapGuide {
+                    x1: span_x1,
+                    y1: other.center_y(),
+                    x2: span_x2,
+                    y2: other.center_y(),
+                    orientation: .Horizontal,
+                    kind: .Centerline,
+                }
+            }
+        }
+
+        if has_x_guide {
+            x = bloodshard_core.motion.clamp_f64(snap_x, pad, max_x)
+            es.guides.push(x_guide)
+        }
+        if has_y_guide {
+            y = bloodshard_core.motion.clamp_f64(snap_y, pad, max_y)
+            es.guides.push(y_guide)
+        }
+    }
+
+    es.drag_x = x
+    es.drag_y = y
+    es.overrides[idx].x = x
+    es.overrides[idx].y = y
+    es.overrides[idx].has_custom_pos = true
+
+    // Build updated rect array to refresh fuse/unfuse groups cleanly.
+    let updated: Vec<bloodshard_core.layout.Rect> = []
+    for i in 0..rects.len() {
+        if i == idx {
+            updated.push(bloodshard_core.layout.Rect.new(x, y, w, h))
+        } else {
+            updated.push(rects[i])
+        }
+    }
+    es.recompute_fused_groups(updated.view_of())
+    true
+}
+
+/// Nudges the currently selected shard by `(dx, dy)` DIPs (Arrow keys / Shift+Arrow).
+pub fn EditModeState.nudge(
+    mut es: EditModeState,
+    rects: [bloodshard_core.layout.Rect],
+    surface_w: f64,
+    surface_h: f64,
+    dx: f64,
+    dy: f64,
+) -> bool {
+    if !es.active || !is_editable_shard(es.selected_shard) {
+        return false
+    }
+    let idx = es.selected_shard.to_u64()
+    if idx >= rects.len() || idx >= es.overrides.len() || rects[idx].is_empty() {
+        return false
+    }
+    let cur = rects[idx]
+    let pad = 6.0
+    let max_x = max_f64(pad, surface_w - cur.w - pad)
+    let max_y = max_f64(pad, surface_h - cur.h - pad)
+    let nx = bloodshard_core.motion.clamp_f64(cur.x + dx, pad, max_x)
+    let ny = bloodshard_core.motion.clamp_f64(cur.y + dy, pad, max_y)
+
+    es.overrides[idx].x = nx
+    es.overrides[idx].y = ny
+    es.overrides[idx].has_custom_pos = true
+    es.drag_x = nx
+    es.drag_y = ny
+    es.guides.clear()
+
+    let updated: Vec<bloodshard_core.layout.Rect> = []
+    for i in 0..rects.len() {
+        if i == idx {
+            updated.push(bloodshard_core.layout.Rect.new(nx, ny, cur.w, cur.h))
+        } else {
+            updated.push(rects[i])
+        }
+    }
+    es.recompute_fused_groups(updated.view_of())
+    true
+}

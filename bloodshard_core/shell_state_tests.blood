@@ -1,0 +1,266 @@
+namespace bloodshard_core.shell_state
+
+test "fresh shell state starts settled at zero idle animation cost" {
+    let s = ShellState.new()
+    assert !s.is_animating()
+    assert !s.home_open
+    assert !s.should_suppress_hotkey()
+    assert s.pop_action() == .None
+}
+
+test "clicking search shard emits OpenLauncher and studio button emits OpenStudio" {
+    let s = ShellState.new()
+    let sx = s.layout.search_rect.center_x()
+    let sy = s.layout.search_rect.center_y()
+    s.on_pointer_down(sx, sy)
+    s.on_pointer_up(sx, sy)
+    assert s.pop_action() == .OpenLauncher
+
+    // Open pill and click Studio button (index 7)
+    s.toggle_pill()
+    for _ in 0..180 {
+        s.tick(1.0 / 60.0)
+    }
+    let studio_btn = s.layout.home_actions[7]
+    s.on_pointer_down(studio_btn.center_x(), studio_btn.center_y())
+    s.on_pointer_up(studio_btn.center_x(), studio_btn.center_y())
+    assert s.pop_action() == .OpenStudio { tab_hint: 0u64 }
+
+    // Clicking AI Limits shard emits OpenStudio(tab_hint: 3) — NEVER OpenConfig!
+    let ax = s.layout.ai_rect.center_x()
+    let ay = s.layout.ai_rect.center_y()
+    s.on_pointer_down(ax, ay)
+    s.on_pointer_up(ax, ay)
+    assert s.pop_action() == .OpenStudio { tab_hint: 3u64 }
+}
+
+test "launcher morph spring keeps is_animating true through full open and close cycle" {
+    let s = ShellState.new()
+    assert !s.is_animating()
+
+    // Open morph: 0.0 -> 1.0
+    s.set_launcher_open(true)
+    assert s.is_animating()
+    s.tick(1.0 / 120.0)
+    assert s.is_animating()
+    assert s.launcher.open_spring.position > 0.0 && s.launcher.open_spring.position < 1.0
+
+    for _ in 0..240 {
+        s.tick(1.0 / 120.0)
+    }
+    assert !s.is_animating()
+    assert s.launcher.open_spring.position == 1.0
+
+    // Close morph: 1.0 -> 0.0
+    s.set_launcher_open(false)
+    assert s.is_animating()
+    s.tick(1.0 / 120.0)
+    assert s.is_animating()
+    assert s.launcher.open_spring.position < 1.0 && s.launcher.open_spring.position > 0.0
+
+    for _ in 0..240 {
+        s.tick(1.0 / 120.0)
+    }
+    assert !s.is_animating()
+    assert s.launcher.open_spring.position == 0.0
+}
+
+test "game focus and fullscreen suppress search hotkey when enabled" {
+    let s = ShellState.new()
+    assert !s.should_suppress_hotkey()
+
+    // Windowed or borderless game focused -> suppresses hotkey!
+    s.set_game_state(GameFocusState { is_game_focused: true, is_fullscreen: false })
+    assert s.should_suppress_hotkey()
+
+    // Fullscreen game -> suppresses hotkey AND hides bar!
+    s.set_game_state(GameFocusState { is_game_focused: false, is_fullscreen: true })
+    assert s.should_suppress_hotkey()
+    assert s.fullscreen_hidden
+
+    // Disabling suppress_hotkey_in_game allows hotkey even while game is focused.
+    let cfg = s.config.clone()
+    cfg.suppress_hotkey_in_game = false
+    s.set_config(move cfg)
+    assert !s.should_suppress_hotkey()
+}
+
+test "hovering and clicking dock items animates springs and emits FocusApp or LaunchApp" {
+    let s = ShellState.new()
+    s.set_app_count(3u64)
+    let active_flags = AppFlags { is_running: true, is_active: true, is_pinned: true, has_alert: false }
+    let run_flags = AppFlags { is_running: true, is_active: false, is_pinned: false, has_alert: false }
+    let pinned_only = AppFlags { is_running: false, is_active: false, is_pinned: true, has_alert: false }
+    s.set_app_item(0u64, 1001u64, active_flags)
+    s.set_app_item(1u64, 2002u64, run_flags)
+    s.set_app_item(2u64, 3003u64, pinned_only)
+
+    let target_rect = s.layout.dock_items[1]
+    let cx = target_rect.center_x()
+    let cy = target_rect.center_y()
+
+    s.on_pointer_move(cx, cy)
+    assert s.is_animating()
+    for _ in 0..20 {
+        s.tick(1.0 / 60.0)
+    }
+    assert s.dock_apps[1].hover_spring.position > 0.5
+
+    // Click running item 1 -> FocusApp
+    s.on_pointer_down(cx, cy)
+    s.tick(1.0 / 60.0)
+    s.on_pointer_up(cx, cy)
+    assert s.pop_action() == .FocusApp { app_id: 2002u64 }
+
+    // Click pinned non-running item 2 -> LaunchApp
+    let r2 = s.layout.dock_items[2]
+    s.on_pointer_down(r2.center_x(), r2.center_y())
+    s.on_pointer_up(r2.center_x(), r2.center_y())
+    assert s.pop_action() == .LaunchApp { app_id: 3003u64 }
+    assert s.pop_action() == .None
+
+    // Pointer leaves -> springs settle back to 0 so host sleeps at 0% CPU
+    s.on_pointer_leave()
+    for _ in 0..200 {
+        s.tick(1.0 / 60.0)
+    }
+    assert !s.is_animating()
+    assert s.dock_apps[1].hover_spring.position == 0.0
+}
+
+test "clicking pill expands home panel and home buttons emit save_config and quit actions" {
+    let s = ShellState.new()
+    let px = s.layout.pill_rect.center_x()
+    let py = s.layout.pill_rect.center_y()
+
+    s.on_pointer_down(px, py)
+    s.on_pointer_up(px, py)
+    assert s.home_open
+    assert s.is_animating()
+
+    for _ in 0..180 {
+        s.tick(1.0 / 60.0)
+    }
+    assert !s.is_animating()
+    assert s.layout.home_visible
+    assert s.layout.home_actions.len() == 8
+
+    // Button 3: Theme toggle
+    let theme_btn = s.layout.home_actions[3]
+    s.on_pointer_down(theme_btn.center_x(), theme_btn.center_y())
+    s.on_pointer_up(theme_btn.center_x(), theme_btn.center_y())
+    assert s.config.theme == .Light
+    assert s.pop_action() == .SaveConfig
+
+    // Button 4: Motion cycle
+    let motion_btn = s.layout.home_actions[4]
+    s.on_pointer_down(motion_btn.center_x(), motion_btn.center_y())
+    s.on_pointer_up(motion_btn.center_x(), motion_btn.center_y())
+    assert s.config.motion == .Calm
+    assert s.pop_action() == .SaveConfig
+
+    // Button 6: Quit
+    let quit_btn = s.layout.home_actions[6]
+    s.on_pointer_down(quit_btn.center_x(), quit_btn.center_y())
+    s.on_pointer_up(quit_btn.center_x(), quit_btn.center_y())
+    assert s.pop_action() == .Quit
+}
+
+test "telemetry thermal escalation and AI ring spring settle cleanly" {
+    let s = ShellState.new()
+    s.set_telemetry(55.0, 62.0, 96.0, 91.0, 74.0)
+    assert s.telemetry.thermal_level == .Critical
+    assert s.telemetry_thermal_color().r > 200u8
+
+    s.set_ai_limits(true, 0.78, 45u32)
+    assert s.is_animating()
+    for _ in 0..180 {
+        s.tick(1.0 / 60.0)
+    }
+    // At 91C thermal-breathing pulse stays active; once cooled below warn threshold, shell settles cleanly.
+    assert s.network.thermal_pulse > 0.0
+    assert bloodshard_core.motion.abs_f64(s.ai_limits.ring_spring.position - 0.78) < 0.001
+
+    s.set_telemetry(25.0, 40.0, 15.0, 52.0, 48.0)
+    s.tick(1.0 / 60.0)
+    assert s.network.thermal_pulse == 0.0
+    assert !s.is_animating()
+}
+
+test "fullscreen auto-hide closes home panel and launcher and slides bar off-edge" {
+    let s = ShellState.new()
+    s.toggle_pill()
+    s.set_launcher_open(true)
+    for _ in 0..120 {
+        s.tick(1.0 / 60.0)
+    }
+    assert s.home_open
+    assert s.launcher.open
+
+    s.set_fullscreen_hidden(true)
+    assert !s.home_open
+    assert !s.launcher.open
+    for _ in 0..180 {
+        s.tick(1.0 / 60.0)
+    }
+    assert !s.is_animating()
+    assert s.bar_visibility_spring.position == 0.0
+    assert s.layout.pill_rect.y > s.layout.surface_h
+    assert s.layout.bar_hide_offset > 0.0
+}
+
+test "audio reactive bars network sparkline thermal pulse and pill live event TTL" {
+    let s = ShellState.new()
+    // Audio peak drives 5-bar equalizer + rim glow, then decays to 0 when silent
+    s.set_audio_state(AudioInput {
+        master_vol: 0.8,
+        audio_peak: 0.75,
+        mic_muted: true,
+        solo_comms_active: true,
+        device_count: 3u8,
+        session_count: 2u8,
+    })
+    assert s.is_animating()
+    for _ in 0..15 {
+        s.tick(1.0 / 60.0)
+    }
+    assert s.audio.bars[2] > 0.2
+    assert s.audio.rim_glow > 0.3
+
+    s.set_audio_state(AudioInput {
+        master_vol: 0.8,
+        audio_peak: 0.0,
+        mic_muted: false,
+        solo_comms_active: false,
+        device_count: 3u8,
+        session_count: 0u8,
+    })
+    for _ in 0..120 {
+        s.tick(1.0 / 60.0)
+    }
+    assert s.audio.bars[2] == 0.0
+    assert s.audio.rim_glow == 0.0
+
+    // Network 16-sample sparkline ring buffer
+    for i in 0..20 {
+        s.set_network_stats(15.0 + i.to_f64(), 120.0, 25.0, true)
+    }
+    assert s.network.sparkline.len() == 16u64
+    assert s.network.sparkline[15] == 34.0
+
+    // GPU thermal-breathing pulse activates >= temp_warn_c and zeroes below
+    s.set_telemetry(30.0, 45.0, 95.0, 84.0, 62.0)
+    s.tick(0.25)
+    assert s.network.thermal_pulse > 0.0
+    s.set_telemetry(20.0, 40.0, 10.0, 52.0, 48.0)
+    s.tick(0.25)
+    assert s.network.thermal_pulse == 0.0
+
+    // Pill live event TTL counts down and auto-dismisses cleanly
+    s.pill_push_event(1u8, 2.0, 52u8, 211u8, 153u8)
+    assert s.pill_event.active
+    for _ in 0..30 {
+        s.tick(0.1)
+    }
+    assert !s.pill_event.active
+}

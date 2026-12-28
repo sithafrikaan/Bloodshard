@@ -1,0 +1,88 @@
+namespace bloodshard_core.motion
+
+test "spring starts settled at initial value" {
+    let s = Spring.new(0.0, .Smooth)
+    assert s.position == 0.0
+    assert s.velocity == 0.0
+    assert s.target == 0.0
+    assert s.is_settled()
+}
+
+test "spring moves toward target and settles cleanly" {
+    let s = Spring.new(0.0, .Smooth)
+    s.set_target(1.0)
+    assert !s.is_settled()
+
+    for _ in 0..180 {
+        s.step(1.0 / 60.0)
+    }
+
+    assert s.is_settled()
+    assert s.position == 1.0
+    assert s.velocity == 0.0
+}
+
+test "snappy preset overshoots slightly while calm has no overshoot" {
+    let snappy = Spring.new(0.0, .Snappy)
+    let calm = Spring.new(0.0, .Calm)
+    snappy.set_target(1.0)
+    calm.set_target(1.0)
+
+    let snappy_max = 0.0
+    let calm_max = 0.0
+    for _ in 0..180 {
+        snappy.step(1.0 / 60.0)
+        calm.step(1.0 / 60.0)
+        if snappy.position > snappy_max {
+            snappy_max = snappy.position
+        }
+        if calm.position > calm_max {
+            calm_max = calm.position
+        }
+    }
+
+    assert snappy_max > 1.02
+    assert calm_max <= 1.001
+    assert snappy.is_settled()
+    assert calm.is_settled()
+}
+
+test "spring is interruptible and preserves momentum on retarget" {
+    let s = Spring.new(0.0, .Snappy)
+    s.set_target(1.0)
+    for _ in 0..6 {
+        s.step(1.0 / 60.0)
+    }
+    let vel_before = s.velocity
+    let pos_before = s.position
+    assert vel_before > 0.0
+    assert pos_before > 0.0
+
+    // Retarget back to 0 mid-flight: position and velocity stay continuous.
+    s.set_target(0.0)
+    assert s.position == pos_before
+    assert s.velocity == vel_before
+
+    for _ in 0..180 {
+        s.step(1.0 / 60.0)
+    }
+    assert s.is_settled()
+    assert s.position == 0.0
+}
+
+test "spring handles large dt frame hitch without instability" {
+    let s = Spring.new(0.0, .Snappy)
+    s.set_target(1.0)
+    s.step(2.5)
+    assert s.position >= 0.0 && s.position <= 2.0
+    assert abs_f64(s.velocity) < 50.0
+}
+
+test "preset code round-trip and cycle" {
+    assert MotionPreset.from_u8(MotionPreset.Snappy.to_u8()) == .Snappy
+    assert MotionPreset.from_u8(MotionPreset.Smooth.to_u8()) == .Smooth
+    assert MotionPreset.from_u8(MotionPreset.Calm.to_u8()) == .Calm
+    assert MotionPreset.Snappy.next() == .Smooth
+    assert MotionPreset.Smooth.next() == .Calm
+    assert MotionPreset.Calm.next() == .Snappy
+}

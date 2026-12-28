@@ -1,0 +1,223 @@
+namespace bloodshard_core.layout
+
+test "bottom bar centers search shard plus all 4 floating shards with non-overlapping gaps" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    let hovers = [0.0f64, 0.0, 0.0]
+    let presses = [0.0f64, 0.0, 0.0]
+
+    let lay = compute_layout(
+        screen,
+        cfg,
+        3u64,
+        false,
+        hovers,
+        presses,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+
+    assert lay.search_visible
+    assert lay.dock_visible
+    assert lay.pill_visible
+    assert lay.telemetry_visible
+    assert lay.ai_visible
+    assert !lay.home_visible
+    assert lay.dock_items.len() == 3
+
+    // Non-overlapping left-to-right ordering with shard_gap separation.
+    assert lay.search_rect.right() < lay.dock_rect.x
+    assert lay.dock_rect.right() < lay.pill_rect.x
+    assert lay.pill_rect.right() < lay.telemetry_rect.x
+    assert lay.telemetry_rect.right() < lay.ai_rect.x
+
+    // Positioned near bottom of the overlay surface inside surface_h.
+    assert lay.pill_rect.bottom() <= lay.surface_h
+    assert lay.pill_rect.y > 200.0
+
+    // Horizontally centered within surface_w.
+    let group_center = (lay.search_rect.x + lay.ai_rect.right()) * 0.5
+    let surface_center = lay.surface_w * 0.5
+    assert bloodshard_core.motion.abs_f64(group_center - surface_center) < 0.01
+}
+
+test "top bar places shards near top edge and expands home panel downward with 8 actions" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    cfg.position = .Top
+    let hovers = [1.0f64, 0.0]
+    let presses = [0.0f64, 0.0]
+
+    let lay = compute_layout(
+        screen,
+        cfg,
+        2u64,
+        true,
+        hovers,
+        presses,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+    )
+
+    assert lay.pill_rect.y == cfg.bar_margin
+    assert lay.home_visible
+    assert lay.home_panel_rect.y > lay.pill_rect.bottom()
+    assert lay.home_panel_rect.bottom() <= lay.surface_h
+    assert lay.home_actions.len() == 8
+    // Hovered dock item 0 lifts downward on top bar relative to item 1.
+    assert lay.dock_items[0].y > lay.dock_items[1].y
+}
+
+test "hit_test distinguishes search shard dock items home buttons studio btn and click-through gaps" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    let hovers = [0.0f64, 0.0]
+    let presses = [0.0f64, 0.0]
+
+    let lay = compute_layout(
+        screen,
+        cfg,
+        2u64,
+        false,
+        hovers,
+        presses,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+    )
+
+    // Search shard -> Search (shard ID 5)
+    assert hit_test(lay, lay.search_rect.center_x(), lay.search_rect.center_y()) == .Search
+    assert hit_test_shard_id(lay, lay.search_rect.center_x(), lay.search_rect.center_y()) == 5i32
+
+    // Dock item 1 center -> DockItem { index: 1 }
+    let d1 = lay.dock_items[1]
+    assert hit_test(lay, d1.center_x(), d1.center_y()) == .DockItem { index: 1u32 }
+
+    // Pill center -> Pill
+    assert hit_test(lay, lay.pill_rect.center_x(), lay.pill_rect.center_y()) == .Pill
+
+    // Telemetry center -> Telemetry
+    assert hit_test(lay, lay.telemetry_rect.center_x(), lay.telemetry_rect.center_y()) == .Telemetry
+
+    // AI limits center -> AiLimits
+    assert hit_test(lay, lay.ai_rect.center_x(), lay.ai_rect.center_y()) == .AiLimits
+
+    // Home action button 7 (Customization Studio) -> HomeAction { index: 7 }
+    let btn7 = lay.home_actions[7]
+    assert hit_test(lay, btn7.center_x(), btn7.center_y()) == .HomeAction { index: 7u32 }
+
+    // Gap between dock and pill -> None and click-through!
+    let gap_x = (lay.dock_rect.right() + lay.pill_rect.x) * 0.5
+    let gap_y = lay.pill_rect.center_y()
+    assert hit_test(lay, gap_x, gap_y) == .None
+    assert !is_interactive_point(lay, gap_x, gap_y)
+}
+
+test "bar_scale and horizontal_offset transform shard geometry cleanly" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    cfg.bar_scale = 1.25
+    cfg.horizontal_offset = 100.0
+    let empty: Vec<f64> = []
+
+    let lay = compute_layout(
+        screen,
+        cfg,
+        0u64,
+        false,
+        empty.view_of(),
+        empty.view_of(),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    )
+
+    assert bloodshard_core.motion.abs_f64(lay.bar_h - (BAR_HEIGHT * 1.25)) < 0.01
+    let group_center = (lay.search_rect.x + lay.ai_rect.right()) * 0.5
+    assert bloodshard_core.motion.abs_f64(group_center - (lay.surface_w * 0.5 + 100.0)) < 0.01
+}
+
+test "hovering any shard or dock item leaves all sibling shards horizontally stationary" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    let idle_h = [0.0f64, 0.0, 0.0]
+    let idle_p = [0.0f64, 0.0, 0.0]
+
+    let base = compute_layout_v2(
+        screen,
+        cfg,
+        3u64,
+        false,
+        idle_h,
+        idle_p,
+        ShardHoverFactors.idle(),
+    )
+
+    // Hover Search, Dock item 1, Pill, Telemetry, AI, AND open Home Panel simultaneously:
+    let active_h = [0.0f64, 1.0, 0.0]
+    let hovered = compute_layout_v2(
+        screen,
+        cfg,
+        3u64,
+        false,
+        active_h,
+        idle_p,
+        ShardHoverFactors {
+            search_hover: 1.0,
+            pill_hover: 1.0,
+            telemetry_hover: 1.0,
+            ai_hover: 1.0,
+            tray_hover: 1.0,
+            home_open: 1.0,
+            bar_visibility: 1.0,
+        },
+    )
+
+    // ZERO horizontal reflow (dx == 0.0, dw == 0.0) across ALL 5 shards!
+    assert hovered.search_rect.x == base.search_rect.x && hovered.search_rect.w == base.search_rect.w
+    assert hovered.dock_rect.x == base.dock_rect.x && hovered.dock_rect.w == base.dock_rect.w
+    assert hovered.pill_rect.x == base.pill_rect.x && hovered.pill_rect.w == base.pill_rect.w
+    assert hovered.telemetry_rect.x == base.telemetry_rect.x && hovered.telemetry_rect.w == base.telemetry_rect.w
+    assert hovered.ai_rect.x == base.ai_rect.x && hovered.ai_rect.w == base.ai_rect.w
+
+    // Tactile vertical spring lift IS active (bottom bar lifts upward: smaller y)!
+    assert hovered.search_rect.y < base.search_rect.y
+    assert hovered.pill_rect.y < base.pill_rect.y
+    assert hovered.telemetry_rect.y < base.telemetry_rect.y
+    assert hovered.ai_rect.y < base.ai_rect.y
+    assert hovered.dock_items[1].y < base.dock_items[1].y
+    assert hovered.dock_items[0].x == base.dock_items[0].x
+    assert hovered.dock_items[2].x == base.dock_items[2].x
+}
+
+test "system tray shard sits cleanly between telemetry and AI with hit ID 6" {
+    let screen = ScreenMetrics.default()
+    let cfg = bloodshard_core.config.Config.default()
+    let empty_f: [f64] = []
+    let layout = compute_layout_v3(
+        screen,
+        cfg,
+        0u64,
+        false,
+        128.0,
+        empty_f,
+        empty_f,
+        ShardHoverFactors.idle(),
+    )
+    assert layout.tray_visible
+    assert layout.tray_rect.w == 128.0
+    assert layout.tray_rect.x > layout.telemetry_rect.right()
+    assert layout.ai_rect.x > layout.tray_rect.right()
+    assert hit_test_shard_id(layout, layout.tray_rect.center_x(), layout.tray_rect.center_y()) == 6i32
+}

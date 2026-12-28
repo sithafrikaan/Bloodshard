@@ -1,0 +1,52 @@
+namespace bloodshard_core.shapes
+
+test "color packing round-trips rgba and argb" {
+    let c = Color.rgba(255u8, 46u8, 85u8, 220u8)
+    let packed = c.to_rgba_u32()
+    let unpacked = Color.from_rgba_u32(packed)
+    assert unpacked == c
+    assert c.to_argb_u32() == 0xDCFF2E55u32
+}
+
+test "dark wallpaper palette preserves readability and crimson accent" {
+    let pal = palette_from_wallpaper(40u8, 90u8, 220u8, .Dark, 0.82)
+    // Blue wallpaper should tint blue channel above red channel in surface.
+    assert pal.surface.b > pal.surface.r
+    // Text stays bright for dark mode contrast.
+    assert pal.text_primary.luminance() > 0.9
+    // Blood-crimson accent in Dark mode is #FF2E55.
+    assert pal.accent == Color.rgb(255u8, 46u8, 85u8)
+    // Frosted glass stays translucent (not opaque black).
+    assert pal.surface.a >= 180u8 && pal.surface.a <= 240u8
+}
+
+test "light wallpaper palette stays airy with dark text and #E11D48 accent" {
+    let pal = palette_from_wallpaper(220u8, 80u8, 60u8, .Light, 0.82)
+    assert pal.surface.luminance() > 0.80
+    assert pal.text_primary.luminance() < 0.15
+    assert pal.accent == Color.rgb(225u8, 29u8, 72u8)
+}
+
+test "thermal classification and color ramp escalates cool to crimson" {
+    assert thermal_level(45.0) == .Cool
+    assert thermal_level(70.0) == .Warm
+    assert thermal_level(82.0) == .Hot
+    assert thermal_level(92.0) == .Critical
+
+    let cool = thermal_color(48.0, .Dark)
+    let warm = thermal_color(72.0, .Dark)
+    let crit = thermal_color(95.0, .Dark)
+    // Cool is green-dominant; warm/critical escalate red channel toward crimson.
+    assert cool.g > cool.r
+    assert warm.r > cool.r
+    assert crit == blood_accent(.Dark)
+}
+
+test "ai usage color shifts from healthy to amber to crimson" {
+    let low = ai_usage_color(0.25, .Dark)
+    let mid = ai_usage_color(0.85, .Dark)
+    let high = ai_usage_color(1.0, .Dark)
+    assert low.b > low.r
+    assert mid.r > low.r
+    assert high == blood_accent(.Dark)
+}

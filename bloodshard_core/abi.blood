@@ -1,0 +1,2295 @@
+namespace bloodshard_core.abi
+
+pub const BS_ABI_VERSION: u32 = 3u32
+
+pub const BS_SHARD_APPS: u32 = 0u32
+pub const BS_SHARD_PILL: u32 = 1u32
+pub const BS_SHARD_TELEMETRY: u32 = 2u32
+pub const BS_SHARD_AI: u32 = 3u32
+pub const BS_SHARD_HOME_PANEL: u32 = 4u32
+pub const BS_SHARD_SEARCH: u32 = 5u32
+
+pub const BS_ACTION_NONE: u32 = 0u32
+pub const BS_ACTION_FOCUS_APP: u32 = 1u32
+pub const BS_ACTION_LAUNCH_APP: u32 = 2u32
+pub const BS_ACTION_MEDIA_PLAY_PAUSE: u32 = 3u32
+pub const BS_ACTION_MEDIA_PREV: u32 = 4u32
+pub const BS_ACTION_MEDIA_NEXT: u32 = 5u32
+pub const BS_ACTION_OPEN_CONFIG: u32 = 6u32
+pub const BS_ACTION_SAVE_CONFIG: u32 = 7u32
+pub const BS_ACTION_QUIT: u32 = 8u32
+pub const BS_ACTION_TOGGLE_MIC: u32 = 9u32
+pub const BS_ACTION_OPEN_LAUNCHER: u32 = 10u32
+pub const BS_ACTION_OPEN_STUDIO: u32 = 11u32
+pub const BS_ACTION_PIN_TOGGLE: u32 = 12u32
+pub const BS_ACTION_TOGGLE_EDIT_MODE: u32 = 13u32
+pub const BS_ACTION_APPLY_ACCENT: u32 = 14u32
+
+@repr(C) @derive(Copy)
+pub struct BsColor {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+    pub a: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsRect {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub radius: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsConfig {
+    pub bar_position: u32
+    pub theme: u32
+    pub motion_preset: u32
+    pub show_apps: u8
+    pub show_pill: u8
+    pub show_telemetry: u8
+    pub show_ai: u8
+    pub reduced_motion: u8
+    pub auto_hide_fullscreen: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub bar_margin_px: f32
+    pub glass_opacity: f32
+}
+
+@repr(C)
+pub struct BsConfigV2 {
+    pub bar_position: u32
+    pub theme: u32
+    pub motion_preset: u32
+    pub show_apps: u8
+    pub show_pill: u8
+    pub show_telemetry: u8
+    pub show_ai: u8
+    pub reduced_motion: u8
+    pub auto_hide_fullscreen: u8
+    pub show_search_shard: u8
+    pub clock_24h: u8
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub use_wallpaper_accent: u8
+    pub glass_opacity: f32
+    pub wallpaper_tint_strength: f32
+    pub corner_radius: f32
+    pub border_glow: f32
+    pub monitor_mode: u32
+    pub target_monitor: u32
+    pub edge_margin: f32
+    pub horizontal_offset: f32
+    pub bar_scale: f32
+    pub shard_spacing: f32
+    pub custom_stiffness: f32
+    pub custom_damping: f32
+    pub hover_lift: f32
+    pub clock_show_seconds: u8
+    pub show_cpu: u8
+    pub show_ram: u8
+    pub show_gpu: u8
+    pub temp_warn_c: f32
+    pub temp_crit_c: f32
+    pub launcher_hotkey: u32
+    pub suppress_hotkey_in_game: u8
+    pub auto_hide_in_fullscreen_game: u8
+    pub index_games: u8
+    pub index_apps: u8
+    pub index_windows: u8
+    pub index_commands: u8
+    pub _pad0: u8
+    pub _pad1: u8
+}
+
+@repr(C)
+pub struct BsConfigV3 {
+    pub bar_position: u32
+    pub theme: u32
+    pub motion_preset: u32
+    pub show_apps: u8
+    pub show_pill: u8
+    pub show_telemetry: u8
+    pub show_ai: u8
+    pub reduced_motion: u8
+    pub auto_hide_fullscreen: u8
+    pub show_search_shard: u8
+    pub clock_24h: u8
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub use_wallpaper_accent: u8
+    pub glass_opacity: f32
+    pub wallpaper_tint_strength: f32
+    pub corner_radius: f32
+    pub border_glow: f32
+    pub monitor_mode: u32
+    pub target_monitor: u32
+    pub edge_margin: f32
+    pub horizontal_offset: f32
+    pub bar_scale: f32
+    pub shard_spacing: f32
+    pub custom_stiffness: f32
+    pub custom_damping: f32
+    pub hover_lift: f32
+    pub clock_show_seconds: u8
+    pub show_cpu: u8
+    pub show_ram: u8
+    pub show_gpu: u8
+    pub temp_warn_c: f32
+    pub temp_crit_c: f32
+    pub launcher_hotkey: u32
+    pub suppress_hotkey_in_game: u8
+    pub auto_hide_in_fullscreen_game: u8
+    pub index_games: u8
+    pub index_apps: u8
+    pub index_windows: u8
+    pub index_commands: u8
+    pub search_morph_anim: u8
+    pub audio_reactive_pill: u8
+    pub thermal_pulse_glow: u8
+    pub show_network_stats: u8
+    pub auto_switch_profiles: u8
+    pub single_monitor_prtsc: u8
+    pub screenshot_flyin_enabled: u8
+    pub edit_mode_snap: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub edit_mode_snap_px: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsScreenMetrics {
+    pub work_width: f32
+    pub work_height: f32
+    pub dpi_scale: f32
+    pub taskbar_inset: f32
+    pub fullscreen_active: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub _pad2: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsTelemetryIn {
+    pub cpu_pct: f32
+    pub ram_pct: f32
+    pub gpu_pct: f32
+    pub cpu_temp_c: f32
+    pub gpu_temp_c: f32
+    pub net_down_mbps: f32
+    pub net_up_mbps: f32
+    pub gpu_available: u8
+    pub temp_available: u8
+    pub _pad0: u8
+    pub _pad1: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsMediaIn {
+    pub has_session: u8
+    pub is_playing: u8
+    pub mic_muted: u8
+    pub volume_pct: u8
+    pub progress: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAiLimitsIn {
+    pub available: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub _pad2: u8
+    pub used_ratio: f32
+    pub remaining_mins: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAppItemIn {
+    pub app_id: u64
+    pub is_running: u8
+    pub is_focused: u8
+    pub is_pinned: u8
+    pub has_alert: u8
+    pub _pad0: u32
+}
+
+@repr(C)
+pub struct BsPalette {
+    pub glass_fill: BsColor
+    pub glass_fill_hover: BsColor
+    pub glass_border: BsColor
+    pub panel_fill: BsColor
+    pub text_primary: BsColor
+    pub text_secondary: BsColor
+    pub accent: BsColor
+    pub accent_glow: BsColor
+    pub shadow: BsColor
+    pub ok_color: BsColor
+    pub warn_color: BsColor
+    pub crit_color: BsColor
+}
+
+@repr(C)
+pub struct BsShardRender {
+    pub rect: BsRect
+    pub fill: BsColor
+    pub border: BsColor
+    pub opacity: f32
+    pub elevation: f32
+    pub hover_t: f32
+    pub visible: u8
+    pub hovered: u8
+    pub active: u8
+    pub _pad0: u8
+}
+
+@repr(C)
+pub struct BsAppItemRender {
+    pub app_id: u64
+    pub rect: BsRect
+    pub offset_y: f32
+    pub scale: f32
+    pub hover_t: f32
+    pub press_t: f32
+    pub indicator_width: f32
+    pub indicator_color: BsColor
+    pub is_running: u8
+    pub is_focused: u8
+    pub is_pinned: u8
+    pub is_hovered: u8
+    pub _pad0: u32
+}
+
+@repr(C)
+pub struct BsPillRender {
+    pub pill_rect: BsRect
+    pub panel_rect: BsRect
+    pub open_t: f32
+    pub is_open: u8
+    pub has_media: u8
+    pub is_playing: u8
+    pub mic_muted: u8
+    pub media_progress: f32
+    pub hour: u32
+    pub minute: u32
+    pub second: u32
+    pub theme: u32
+    pub motion_preset: u32
+    pub btn_media_prev: BsRect
+    pub btn_media_play_pause: BsRect
+    pub btn_media_next: BsRect
+    pub btn_theme_toggle: BsRect
+    pub btn_motion_cycle: BsRect
+    pub btn_open_config: BsRect
+    pub btn_quit: BsRect
+    pub btn_open_studio: BsRect
+    pub hovered_button: i32
+}
+
+@repr(C)
+pub struct BsTelemetryRender {
+    pub cpu_pct: f32
+    pub ram_pct: f32
+    pub gpu_pct: f32
+    pub cpu_temp_c: f32
+    pub gpu_temp_c: f32
+    pub max_temp_c: f32
+    pub alert_level: u32
+    pub cpu_color: BsColor
+    pub ram_color: BsColor
+    pub gpu_color: BsColor
+    pub temp_color: BsColor
+    pub gpu_available: u8
+    pub temp_available: u8
+    pub _pad0: u8
+    pub _pad1: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAiRender {
+    pub ring_progress: f32
+    pub ring_color: BsColor
+    pub track_color: BsColor
+    pub remaining_mins: u32
+    pub alert_level: u32
+    pub available: u8
+    pub visible: u8
+    pub _pad0: u8
+    pub _pad1: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsSurfaceBounds {
+    pub surface_width: f32
+    pub surface_height: f32
+    pub bar_y: f32
+    pub bar_height: f32
+    pub visible_opacity: f32
+    pub bar_hide_offset: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAction {
+    pub kind: u32
+    pub _pad0: u32
+    pub payload_u64: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct BsLauncherState {
+    pub open: u8
+    pub has_calc_result: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub open_progress: f32
+    pub selected_index: u32
+    pub result_count: u32
+    pub category_filter: i32
+    pub total_items: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsLauncherHit {
+    pub item_id: u64
+    pub title_match_mask: u64
+    pub score: i32
+    pub category: u8
+    pub pinned: u8
+    pub _pad0: u8
+    pub _pad1: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsStudioState {
+    pub open: u8
+    pub _pad0: u8
+    pub _pad1: u8
+    pub _pad2: u8
+    pub open_progress: f32
+    pub active_tab: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsShardLayoutOverride {
+    pub shard_id: u32
+    pub monitor_index: u32
+    pub x: f32
+    pub y: f32
+    pub fused_group: i32
+    pub has_custom_pos: u8
+    pub _pad: [u8; 3]
+}
+
+@repr(C) @derive(Copy)
+pub struct BsSnapGuide {
+    pub x1: f32
+    pub y1: f32
+    pub x2: f32
+    pub y2: f32
+    pub orientation: u8
+    pub kind: u8
+    pub _pad: [u8; 2]
+}
+
+@repr(C) @derive(Copy)
+pub struct BsEditState {
+    pub active: u8
+    pub dragging: u8
+    pub snap_enabled: u8
+    pub _pad0: u8
+    pub selected_shard: i32
+    pub guide_count: u32
+    pub drag_x: f32
+    pub drag_y: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAudioInput {
+    pub master_vol: f32
+    pub audio_peak: f32
+    pub mic_muted: u8
+    pub solo_comms_active: u8
+    pub device_count: u8
+    pub session_count: u8
+}
+
+@repr(C) @derive(Copy)
+pub struct BsAudioRender {
+    pub bars: [f32; 5]
+    pub rim_glow: f32
+    pub mic_muted: u8
+    pub solo_comms_active: u8
+    pub reactive_active: u8
+    pub _pad0: u8
+}
+
+@repr(C)
+pub struct BsNetworkRender {
+    pub ping_ms: f32
+    pub down_mbps: f32
+    pub up_mbps: f32
+    pub sparkline: [f32; 16]
+    pub sample_count: u32
+    pub thermal_pulse: f32
+    pub online: u8
+    pub _pad: [u8; 3]
+}
+
+@repr(C) @derive(Copy)
+pub struct BsColorPreview {
+    pub valid: u8
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub h: f32
+    pub s: f32
+    pub l: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsPillEventState {
+    pub active: u8
+    pub kind: u8
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub _pad: [u8; 3]
+    pub expand_progress: f32
+    pub remaining_secs: f32
+}
+
+// ============================================================================
+// Internal Conversion Helpers
+// ============================================================================
+
+priv fn to_bs_color(c: bloodshard_core.shapes.Color) -> BsColor {
+    BsColor {
+        r: (c.r.to_f64() / 255.0).to_f32(),
+        g: (c.g.to_f64() / 255.0).to_f32(),
+        b: (c.b.to_f64() / 255.0).to_f32(),
+        a: (c.a.to_f64() / 255.0).to_f32(),
+    }
+}
+
+priv fn zero_rect() -> BsRect {
+    BsRect { x: 0.0f32, y: 0.0f32, w: 0.0f32, h: 0.0f32, radius: 0.0f32 }
+}
+
+priv fn to_bs_rect(r: bloodshard_core.layout.Rect, radius: f64) -> BsRect {
+    BsRect {
+        x: r.x.to_f32(),
+        y: r.y.to_f32(),
+        w: r.w.to_f32(),
+        h: r.h.to_f32(),
+        radius: radius.to_f32(),
+    }
+}
+
+priv fn bool_to_u8(b: bool) -> u8 {
+    if b { 1u8 } else { 0u8 }
+}
+
+priv fn btn_rect_at(actions: [bloodshard_core.layout.Rect], idx: u64) -> BsRect {
+    if idx < actions.len() {
+        to_bs_rect(actions[idx], 10.0)
+    } else {
+        zero_rect()
+    }
+}
+
+priv fn copy_str_to_buf(text: str, mut out_buf: [u8]) -> u32 {
+    let src = std.bytes.of_str(text)
+    let n = src.len()
+    if out_buf.len() == 0u64 {
+        return n.to_u32()
+    }
+    let to_copy = if n < out_buf.len() { n } else { out_buf.len() }
+    for i in 0..to_copy {
+        out_buf[i] = src[i]
+    }
+    to_copy.to_u32()
+}
+
+priv fn fill_palette_out(s: bloodshard_core.shell_state.ShellState, mut out: BsPalette) {
+    let p = s.palette
+    let theme = s.config.theme
+    let ok = match theme {
+        .Dark => bloodshard_core.shapes.Color.rgb(52u8, 211u8, 153u8),
+        .Light => bloodshard_core.shapes.Color.rgb(5u8, 150u8, 105u8),
+    }
+    let warn = match theme {
+        .Dark => bloodshard_core.shapes.Color.rgb(251u8, 191u8, 36u8),
+        .Light => bloodshard_core.shapes.Color.rgb(217u8, 119u8, 6u8),
+    }
+    let crit = bloodshard_core.shapes.blood_accent(theme)
+
+    out.glass_fill = to_bs_color(p.surface)
+    out.glass_fill_hover = to_bs_color(p.surface.blend(p.surface_elevated, 0.65))
+    out.glass_border = to_bs_color(p.border)
+    out.panel_fill = to_bs_color(p.surface_elevated)
+    out.text_primary = to_bs_color(p.text_primary)
+    out.text_secondary = to_bs_color(p.text_secondary)
+    out.accent = to_bs_color(p.accent)
+    out.accent_glow = to_bs_color(p.accent_glow)
+    out.shadow = to_bs_color(p.shadow)
+    out.ok_color = to_bs_color(ok)
+    out.warn_color = to_bs_color(warn)
+    out.crit_color = to_bs_color(crit)
+}
+
+priv fn fill_config_v2_out(c: bloodshard_core.config.Config, mut out: BsConfigV2) {
+    out.bar_position = c.position.to_u32()
+    out.theme = c.theme.to_u8().to_u32()
+    out.motion_preset = c.motion.to_u8().to_u32()
+    out.show_apps = bool_to_u8(c.show_dock)
+    out.show_pill = bool_to_u8(c.show_pill)
+    out.show_telemetry = bool_to_u8(c.show_telemetry)
+    out.show_ai = bool_to_u8(c.show_ai_limits)
+    out.reduced_motion = bool_to_u8(c.reduced_motion)
+    out.auto_hide_fullscreen = bool_to_u8(c.auto_hide_fullscreen)
+    out.show_search_shard = bool_to_u8(c.show_search_shard)
+    out.clock_24h = bool_to_u8(c.clock_24h)
+    out.accent_r = c.accent_r
+    out.accent_g = c.accent_g
+    out.accent_b = c.accent_b
+    out.use_wallpaper_accent = bool_to_u8(c.use_wallpaper_accent)
+    out.glass_opacity = c.glass_opacity.to_f32()
+    out.wallpaper_tint_strength = c.wallpaper_tint_strength.to_f32()
+    out.corner_radius = c.corner_radius.to_f32()
+    out.border_glow = c.border_glow.to_f32()
+    out.monitor_mode = c.monitor_mode.to_u32()
+    out.target_monitor = c.target_monitor
+    out.edge_margin = c.bar_margin.to_f32()
+    out.horizontal_offset = c.horizontal_offset.to_f32()
+    out.bar_scale = c.bar_scale.to_f32()
+    out.shard_spacing = c.shard_gap.to_f32()
+    out.custom_stiffness = c.custom_stiffness.to_f32()
+    out.custom_damping = c.custom_damping.to_f32()
+    out.hover_lift = c.hover_lift.to_f32()
+    out.clock_show_seconds = bool_to_u8(c.clock_show_seconds)
+    out.show_cpu = bool_to_u8(c.show_cpu)
+    out.show_ram = bool_to_u8(c.show_ram)
+    out.show_gpu = bool_to_u8(c.show_gpu)
+    out.temp_warn_c = c.temp_warn_c.to_f32()
+    out.temp_crit_c = c.temp_crit_c.to_f32()
+    out.launcher_hotkey = c.launcher_hotkey.to_u32()
+    out.suppress_hotkey_in_game = bool_to_u8(c.suppress_hotkey_in_game)
+    out.auto_hide_in_fullscreen_game = bool_to_u8(c.auto_hide_fullscreen)
+    out.index_games = bool_to_u8(c.index_games)
+    out.index_apps = bool_to_u8(c.index_apps)
+    out.index_windows = bool_to_u8(c.index_windows)
+    out.index_commands = bool_to_u8(c.index_commands)
+    out._pad0 = 0u8
+    out._pad1 = 0u8
+}
+
+priv fn fill_config_v3_out(c: bloodshard_core.config.Config, mut out: BsConfigV3) {
+    out.bar_position = c.position.to_u32()
+    out.theme = c.theme.to_u8().to_u32()
+    out.motion_preset = c.motion.to_u8().to_u32()
+    out.show_apps = bool_to_u8(c.show_dock)
+    out.show_pill = bool_to_u8(c.show_pill)
+    out.show_telemetry = bool_to_u8(c.show_telemetry)
+    out.show_ai = bool_to_u8(c.show_ai_limits)
+    out.reduced_motion = bool_to_u8(c.reduced_motion)
+    out.auto_hide_fullscreen = bool_to_u8(c.auto_hide_fullscreen)
+    out.show_search_shard = bool_to_u8(c.show_search_shard)
+    out.clock_24h = bool_to_u8(c.clock_24h)
+    out.accent_r = c.accent_r
+    out.accent_g = c.accent_g
+    out.accent_b = c.accent_b
+    out.use_wallpaper_accent = bool_to_u8(c.use_wallpaper_accent)
+    out.glass_opacity = c.glass_opacity.to_f32()
+    out.wallpaper_tint_strength = c.wallpaper_tint_strength.to_f32()
+    out.corner_radius = c.corner_radius.to_f32()
+    out.border_glow = c.border_glow.to_f32()
+    out.monitor_mode = c.monitor_mode.to_u32()
+    out.target_monitor = c.target_monitor
+    out.edge_margin = c.bar_margin.to_f32()
+    out.horizontal_offset = c.horizontal_offset.to_f32()
+    out.bar_scale = c.bar_scale.to_f32()
+    out.shard_spacing = c.shard_gap.to_f32()
+    out.custom_stiffness = c.custom_stiffness.to_f32()
+    out.custom_damping = c.custom_damping.to_f32()
+    out.hover_lift = c.hover_lift.to_f32()
+    out.clock_show_seconds = bool_to_u8(c.clock_show_seconds)
+    out.show_cpu = bool_to_u8(c.show_cpu)
+    out.show_ram = bool_to_u8(c.show_ram)
+    out.show_gpu = bool_to_u8(c.show_gpu)
+    out.temp_warn_c = c.temp_warn_c.to_f32()
+    out.temp_crit_c = c.temp_crit_c.to_f32()
+    out.launcher_hotkey = c.launcher_hotkey.to_u32()
+    out.suppress_hotkey_in_game = bool_to_u8(c.suppress_hotkey_in_game)
+    out.auto_hide_in_fullscreen_game = bool_to_u8(c.auto_hide_fullscreen)
+    out.index_games = bool_to_u8(c.index_games)
+    out.index_apps = bool_to_u8(c.index_apps)
+    out.index_windows = bool_to_u8(c.index_windows)
+    out.index_commands = bool_to_u8(c.index_commands)
+    out.search_morph_anim = c.search_morph_anim
+    out.audio_reactive_pill = bool_to_u8(c.audio_reactive_pill)
+    out.thermal_pulse_glow = bool_to_u8(c.thermal_pulse_glow)
+    out.show_network_stats = bool_to_u8(c.show_network_stats)
+    out.auto_switch_profiles = bool_to_u8(c.auto_switch_profiles)
+    out.single_monitor_prtsc = bool_to_u8(c.single_monitor_prtsc)
+    out.screenshot_flyin_enabled = bool_to_u8(c.screenshot_flyin_enabled)
+    out.edit_mode_snap = bool_to_u8(c.edit_mode_snap)
+    out._pad0 = 0u8
+    out._pad1 = 0u8
+    out.edit_mode_snap_px = c.edit_mode_snap_px.to_f32()
+}
+
+priv fn config_from_v2(cfg: BsConfigV2, prev: bloodshard_core.config.Config) -> bloodshard_core.config.Config {
+    let auto_hide = (cfg.auto_hide_fullscreen != 0u8) || (cfg.auto_hide_in_fullscreen_game != 0u8)
+    let ai_src = if cfg.show_ai != 0u8 && prev.ai_source is .Off {
+        bloodshard_core.config.AiLimitsSource.LocalFile
+    } else {
+        prev.ai_source
+    }
+    bloodshard_core.config.Config {
+        position: bloodshard_core.config.BarPosition.from_u32(cfg.bar_position),
+        theme: bloodshard_core.shapes.ThemeMode.from_u8(cfg.theme.to_u8()),
+        motion: bloodshard_core.motion.MotionPreset.from_u8(cfg.motion_preset.to_u8()),
+        show_dock: cfg.show_apps != 0u8,
+        show_pill: cfg.show_pill != 0u8,
+        show_telemetry: cfg.show_telemetry != 0u8,
+        show_ai_limits: cfg.show_ai != 0u8,
+        show_search_shard: cfg.show_search_shard != 0u8,
+        reduced_motion: cfg.reduced_motion != 0u8,
+        auto_hide_fullscreen: auto_hide,
+        try_mode: prev.try_mode,
+        accent_r: cfg.accent_r,
+        accent_g: cfg.accent_g,
+        accent_b: cfg.accent_b,
+        use_wallpaper_accent: cfg.use_wallpaper_accent != 0u8,
+        glass_opacity: cfg.glass_opacity.to_f64(),
+        wallpaper_tint_strength: cfg.wallpaper_tint_strength.to_f64(),
+        corner_radius: cfg.corner_radius.to_f64(),
+        border_glow: cfg.border_glow.to_f64(),
+        monitor_mode: bloodshard_core.config.MonitorMode.from_u32(cfg.monitor_mode),
+        target_monitor: cfg.target_monitor,
+        bar_margin: cfg.edge_margin.to_f64(),
+        horizontal_offset: cfg.horizontal_offset.to_f64(),
+        bar_scale: cfg.bar_scale.to_f64(),
+        shard_gap: cfg.shard_spacing.to_f64(),
+        custom_stiffness: cfg.custom_stiffness.to_f64(),
+        custom_damping: cfg.custom_damping.to_f64(),
+        hover_lift: cfg.hover_lift.to_f64(),
+        clock_24h: cfg.clock_24h != 0u8,
+        clock_show_seconds: cfg.clock_show_seconds != 0u8,
+        show_cpu: cfg.show_cpu != 0u8,
+        show_ram: cfg.show_ram != 0u8,
+        show_gpu: cfg.show_gpu != 0u8,
+        temp_warn_c: cfg.temp_warn_c.to_f64(),
+        temp_crit_c: cfg.temp_crit_c.to_f64(),
+        launcher_hotkey: bloodshard_core.config.LauncherHotkey.from_u32(cfg.launcher_hotkey),
+        suppress_hotkey_in_game: cfg.suppress_hotkey_in_game != 0u8,
+        index_games: cfg.index_games != 0u8,
+        index_apps: cfg.index_apps != 0u8,
+        index_windows: cfg.index_windows != 0u8,
+        index_commands: cfg.index_commands != 0u8,
+        search_morph_anim: prev.search_morph_anim,
+        audio_reactive_pill: prev.audio_reactive_pill,
+        thermal_pulse_glow: prev.thermal_pulse_glow,
+        show_network_stats: prev.show_network_stats,
+        auto_switch_profiles: prev.auto_switch_profiles,
+        single_monitor_prtsc: prev.single_monitor_prtsc,
+        screenshot_flyin_enabled: prev.screenshot_flyin_enabled,
+        edit_mode_snap: prev.edit_mode_snap,
+        edit_mode_snap_px: prev.edit_mode_snap_px,
+        ai_source: ai_src,
+        ai_endpoint: prev.ai_endpoint.clone(),
+    }
+}
+
+priv fn config_from_v3(cfg: BsConfigV3, prev: bloodshard_core.config.Config) -> bloodshard_core.config.Config {
+    let auto_hide = (cfg.auto_hide_fullscreen != 0u8) || (cfg.auto_hide_in_fullscreen_game != 0u8)
+    let ai_src = if cfg.show_ai != 0u8 && prev.ai_source is .Off {
+        bloodshard_core.config.AiLimitsSource.LocalFile
+    } else {
+        prev.ai_source
+    }
+    bloodshard_core.config.Config {
+        position: bloodshard_core.config.BarPosition.from_u32(cfg.bar_position),
+        theme: bloodshard_core.shapes.ThemeMode.from_u8(cfg.theme.to_u8()),
+        motion: bloodshard_core.motion.MotionPreset.from_u8(cfg.motion_preset.to_u8()),
+        show_dock: cfg.show_apps != 0u8,
+        show_pill: cfg.show_pill != 0u8,
+        show_telemetry: cfg.show_telemetry != 0u8,
+        show_ai_limits: cfg.show_ai != 0u8,
+        show_search_shard: cfg.show_search_shard != 0u8,
+        reduced_motion: cfg.reduced_motion != 0u8,
+        auto_hide_fullscreen: auto_hide,
+        try_mode: prev.try_mode,
+        accent_r: cfg.accent_r,
+        accent_g: cfg.accent_g,
+        accent_b: cfg.accent_b,
+        use_wallpaper_accent: cfg.use_wallpaper_accent != 0u8,
+        glass_opacity: cfg.glass_opacity.to_f64(),
+        wallpaper_tint_strength: cfg.wallpaper_tint_strength.to_f64(),
+        corner_radius: cfg.corner_radius.to_f64(),
+        border_glow: cfg.border_glow.to_f64(),
+        monitor_mode: bloodshard_core.config.MonitorMode.from_u32(cfg.monitor_mode),
+        target_monitor: cfg.target_monitor,
+        bar_margin: cfg.edge_margin.to_f64(),
+        horizontal_offset: cfg.horizontal_offset.to_f64(),
+        bar_scale: cfg.bar_scale.to_f64(),
+        shard_gap: cfg.shard_spacing.to_f64(),
+        custom_stiffness: cfg.custom_stiffness.to_f64(),
+        custom_damping: cfg.custom_damping.to_f64(),
+        hover_lift: cfg.hover_lift.to_f64(),
+        clock_24h: cfg.clock_24h != 0u8,
+        clock_show_seconds: cfg.clock_show_seconds != 0u8,
+        show_cpu: cfg.show_cpu != 0u8,
+        show_ram: cfg.show_ram != 0u8,
+        show_gpu: cfg.show_gpu != 0u8,
+        temp_warn_c: cfg.temp_warn_c.to_f64(),
+        temp_crit_c: cfg.temp_crit_c.to_f64(),
+        launcher_hotkey: bloodshard_core.config.LauncherHotkey.from_u32(cfg.launcher_hotkey),
+        suppress_hotkey_in_game: cfg.suppress_hotkey_in_game != 0u8,
+        index_games: cfg.index_games != 0u8,
+        index_apps: cfg.index_apps != 0u8,
+        index_windows: cfg.index_windows != 0u8,
+        index_commands: cfg.index_commands != 0u8,
+        search_morph_anim: cfg.search_morph_anim,
+        audio_reactive_pill: cfg.audio_reactive_pill != 0u8,
+        thermal_pulse_glow: cfg.thermal_pulse_glow != 0u8,
+        show_network_stats: cfg.show_network_stats != 0u8,
+        auto_switch_profiles: cfg.auto_switch_profiles != 0u8,
+        single_monitor_prtsc: cfg.single_monitor_prtsc != 0u8,
+        screenshot_flyin_enabled: cfg.screenshot_flyin_enabled != 0u8,
+        edit_mode_snap: cfg.edit_mode_snap != 0u8,
+        edit_mode_snap_px: cfg.edit_mode_snap_px.to_f64(),
+        ai_source: ai_src,
+        ai_endpoint: prev.ai_endpoint.clone(),
+    }
+}
+
+priv fn load_toml_internal(handle: u64, toml_bytes: [u8]) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let text = std.text.from_utf8_slice(toml_bytes) ?? ""
+    if text.is_empty() && !toml_bytes.is_empty() {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let parsed = bloodshard_core.config.parse_toml(text)
+        s.set_config(move parsed)
+        1i32
+    }
+    res ?? 0i32
+}
+
+priv fn serialize_toml_internal(handle: u64, mut out_buf: [u8]) -> u32 {
+    if handle == 0u64 {
+        return 0u32
+    }
+    let text_opt = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, str>(handle) { s =>
+        s.config.to_toml()
+    }
+    if text_opt is .Some(text) {
+        copy_str_to_buf(text, mut out_buf)
+    } else {
+        0u32
+    }
+}
+
+// ============================================================================
+// Exported C ABI Functions (80 exports matching abi/bloodshard_abi.h v3)
+// ============================================================================
+
+@export("bs_abi_version")
+pub fn bs_abi_version() -> u32 {
+    BS_ABI_VERSION
+}
+
+@export("bs_init")
+pub fn bs_init() -> u64 {
+    std.hot.box_new_shared(bloodshard_core.shell_state.ShellState.new())
+}
+
+@export("bs_shutdown")
+pub fn bs_shutdown(handle: u64) {
+    if handle == 0u64 {
+        return
+    }
+    let _ = std.hot.try_box_drop<bloodshard_core.shell_state.ShellState>(handle)
+}
+
+@export("bs_tick")
+pub fn bs_tick(handle: u64, dt_secs: f32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.tick(dt_secs.to_f64())
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_is_animating")
+pub fn bs_is_animating(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        if s.is_animating() { 1i32 } else { 0i32 }
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_config")
+pub fn bs_set_config(handle: u64, cfg: BsConfig) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let next = s.config.clone()
+        next.position = bloodshard_core.config.BarPosition.from_u32(cfg.bar_position)
+        next.theme = bloodshard_core.shapes.ThemeMode.from_u8(cfg.theme.to_u8())
+        next.motion = bloodshard_core.motion.MotionPreset.from_u8(cfg.motion_preset.to_u8())
+        next.show_dock = cfg.show_apps != 0u8
+        next.show_pill = cfg.show_pill != 0u8
+        next.show_telemetry = cfg.show_telemetry != 0u8
+        next.show_ai_limits = cfg.show_ai != 0u8
+        next.reduced_motion = cfg.reduced_motion != 0u8
+        next.auto_hide_fullscreen = cfg.auto_hide_fullscreen != 0u8
+        if cfg.show_ai != 0u8 && next.ai_source is .Off {
+            next.ai_source = .LocalFile
+        }
+        next.bar_margin = if cfg.bar_margin_px > 0.0f32 { cfg.bar_margin_px.to_f64() } else { 10.0 }
+        next.glass_opacity = cfg.glass_opacity.to_f64()
+        s.set_config(move next)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_config")
+pub fn bs_get_config(handle: u64, mut out_cfg: BsConfig) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_cfg.bar_position = s.config.position.to_u32()
+        out_cfg.theme = s.config.theme.to_u8().to_u32()
+        out_cfg.motion_preset = s.config.motion.to_u8().to_u32()
+        out_cfg.show_apps = bool_to_u8(s.config.show_dock)
+        out_cfg.show_pill = bool_to_u8(s.config.show_pill)
+        out_cfg.show_telemetry = bool_to_u8(s.config.show_telemetry)
+        out_cfg.show_ai = bool_to_u8(s.config.show_ai_limits)
+        out_cfg.reduced_motion = bool_to_u8(s.config.reduced_motion)
+        out_cfg.auto_hide_fullscreen = bool_to_u8(s.config.auto_hide_fullscreen)
+        out_cfg._pad0 = 0u8
+        out_cfg._pad1 = 0u8
+        out_cfg.bar_margin_px = s.config.bar_margin.to_f32()
+        out_cfg.glass_opacity = s.config.glass_opacity.to_f32()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_load_config_toml")
+pub fn bs_load_config_toml(handle: u64, toml_bytes: [u8]) -> i32 {
+    load_toml_internal(handle, toml_bytes)
+}
+
+@export("bs_serialize_config_toml")
+pub fn bs_serialize_config_toml(handle: u64, mut out_buf: [u8]) -> u32 {
+    serialize_toml_internal(handle, mut out_buf)
+}
+
+@export("bs_set_config_v2")
+pub fn bs_set_config_v2(handle: u64, cfg: BsConfigV2) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let next = config_from_v2(cfg, s.config)
+        s.set_config(move next)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_config_v2")
+pub fn bs_get_config_v2(handle: u64, mut out_cfg: BsConfigV2) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        fill_config_v2_out(s.config, mut out_cfg)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_reset_config")
+pub fn bs_reset_config(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.reset_config()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_parse_toml_config_v2")
+pub fn bs_parse_toml_config_v2(handle: u64, toml_bytes: [u8]) -> i32 {
+    load_toml_internal(handle, toml_bytes)
+}
+
+@export("bs_serialize_toml_config_v2")
+pub fn bs_serialize_toml_config_v2(handle: u64, mut out_buf: [u8]) -> u32 {
+    serialize_toml_internal(handle, mut out_buf)
+}
+
+@export("bs_set_config_v3")
+pub fn bs_set_config_v3(handle: u64, cfg: BsConfigV3) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let next = config_from_v3(cfg, s.config)
+        s.set_config(move next)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_config_v3")
+pub fn bs_get_config_v3(handle: u64, mut out_cfg: BsConfigV3) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        fill_config_v3_out(s.config, mut out_cfg)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_parse_toml_config_v3")
+pub fn bs_parse_toml_config_v3(handle: u64, toml_bytes: [u8]) -> i32 {
+    load_toml_internal(handle, toml_bytes)
+}
+
+@export("bs_serialize_toml_config_v3")
+pub fn bs_serialize_toml_config_v3(handle: u64, mut out_buf: [u8]) -> u32 {
+    serialize_toml_internal(handle, mut out_buf)
+}
+
+@export("bs_set_wallpaper_rgb")
+pub fn bs_set_wallpaper_rgb(handle: u64, r: u8, g: u8, b: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_wallpaper_rgb(r, g, b)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_screen_metrics")
+pub fn bs_set_screen_metrics(handle: u64, metrics: BsScreenMetrics) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let m = bloodshard_core.layout.ScreenMetrics {
+            width: metrics.work_width.to_f64(),
+            height: metrics.work_height.to_f64(),
+            work_x: 0.0,
+            work_y: 0.0,
+            work_w: metrics.work_width.to_f64(),
+            work_h: metrics.work_height.to_f64(),
+            dpi_scale: if metrics.dpi_scale > 0.0f32 { metrics.dpi_scale.to_f64() } else { 1.0 },
+            taskbar_inset: metrics.taskbar_inset.to_f64(),
+            fullscreen_active: metrics.fullscreen_active != 0u8,
+        }
+        s.set_screen_metrics(move m)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_game_state")
+pub fn bs_set_game_state(handle: u64, is_game_focused: u8, is_fullscreen: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let gs = bloodshard_core.shell_state.GameFocusState {
+            is_game_focused: is_game_focused != 0u8,
+            is_fullscreen: is_fullscreen != 0u8,
+        }
+        s.set_game_state(gs)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_should_suppress_hotkey")
+pub fn bs_should_suppress_hotkey(handle: u64) -> u8 {
+    if handle == 0u64 {
+        return 0u8
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, u8>(handle) { s =>
+        if s.should_suppress_hotkey() { 1u8 } else { 0u8 }
+    }
+    res ?? 0u8
+}
+
+@export("bs_set_clock")
+pub fn bs_set_clock(
+    handle: u64,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    weekday: u32,
+    day: u32,
+    month: u32,
+) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_clock(hour, minute, second, weekday, day, month)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_telemetry")
+pub fn bs_set_telemetry(handle: u64, telemetry: BsTelemetryIn) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let sample = bloodshard_core.shell_state.TelemetrySample {
+            cpu_pct: telemetry.cpu_pct.to_f64(),
+            ram_pct: telemetry.ram_pct.to_f64(),
+            gpu_pct: telemetry.gpu_pct.to_f64(),
+            cpu_temp_c: telemetry.cpu_temp_c.to_f64(),
+            gpu_temp_c: telemetry.gpu_temp_c.to_f64(),
+            net_down_mbps: telemetry.net_down_mbps.to_f64(),
+            net_up_mbps: telemetry.net_up_mbps.to_f64(),
+            gpu_available: telemetry.gpu_available != 0u8,
+            temp_available: telemetry.temp_available != 0u8,
+        }
+        s.set_telemetry_sample(sample)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_media")
+pub fn bs_set_media(handle: u64, media: BsMediaIn) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let next = bloodshard_core.shell_state.MediaState {
+            has_session: media.has_session != 0u8,
+            is_playing: media.is_playing != 0u8,
+            mic_muted: media.mic_muted != 0u8,
+            volume_pct: media.volume_pct,
+            progress: media.progress.to_f64(),
+        }
+        s.set_media_state(next)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_ai_limits")
+pub fn bs_set_ai_limits(handle: u64, ai: BsAiLimitsIn) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_ai_limits(ai.available != 0u8, ai.used_ratio.to_f64(), ai.remaining_mins)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_app_count")
+pub fn bs_set_app_count(handle: u64, count: u32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_app_count(count.to_u64())
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_app_item")
+pub fn bs_set_app_item(handle: u64, index: u32, item: BsAppItemIn) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        if index.to_u64() >= s.dock_apps.len() {
+            return 0i32
+        }
+        let flags = bloodshard_core.shell_state.AppFlags {
+            is_running: item.is_running != 0u8,
+            is_active: item.is_focused != 0u8,
+            is_pinned: item.is_pinned != 0u8,
+            has_alert: item.has_alert != 0u8,
+        }
+        s.set_app_item(index.to_u64(), item.app_id, flags)
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Sound Suite & Audio-Reactive Pill Exports (v3)
+// ============================================================================
+
+@export("bs_set_audio_state")
+pub fn bs_set_audio_state(handle: u64, audio: BsAudioInput) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let inp = bloodshard_core.shell_state.AudioInput {
+            master_vol: audio.master_vol.to_f64(),
+            audio_peak: audio.audio_peak.to_f64(),
+            mic_muted: audio.mic_muted != 0u8,
+            solo_comms_active: audio.solo_comms_active != 0u8,
+            device_count: audio.device_count,
+            session_count: audio.session_count,
+        }
+        s.set_audio_state(inp)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_audio_render")
+pub fn bs_get_audio_render(handle: u64, mut out_audio: BsAudioRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        for i in 0..5 {
+            out_audio.bars[i] = s.audio.bars[i].to_f32()
+        }
+        out_audio.rim_glow = s.audio.rim_glow.to_f32()
+        out_audio.mic_muted = bool_to_u8(s.audio.mic_muted)
+        out_audio.solo_comms_active = bool_to_u8(s.audio.solo_comms_active)
+        out_audio.reactive_active = bool_to_u8(s.audio.reactive_active)
+        out_audio._pad0 = 0u8
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Network Sparkline & Thermal-Breathing Exports (v3)
+// ============================================================================
+
+@export("bs_set_network_stats")
+pub fn bs_set_network_stats(
+    handle: u64,
+    ping_ms: f32,
+    down_mbps: f32,
+    up_mbps: f32,
+    online: u8,
+) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_network_stats(ping_ms.to_f64(), down_mbps.to_f64(), up_mbps.to_f64(), online != 0u8)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_network_render")
+pub fn bs_get_network_render(handle: u64, mut out_net: BsNetworkRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_net.ping_ms = s.network.ping_ms.to_f32()
+        out_net.down_mbps = s.network.down_mbps.to_f32()
+        out_net.up_mbps = s.network.up_mbps.to_f32()
+        let count = if s.network.sparkline.len() > 16u64 { 16u64 } else { s.network.sparkline.len() }
+        for i in 0..16 {
+            if i < count {
+                out_net.sparkline[i] = s.network.sparkline[i].to_f32()
+            } else {
+                out_net.sparkline[i] = 0.0f32
+            }
+        }
+        out_net.sample_count = count.to_u32()
+        out_net.thermal_pulse = s.network.thermal_pulse.to_f32()
+        out_net.online = bool_to_u8(s.network.online)
+        out_net._pad = [0u8, 0u8, 0u8]
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Pointer & Render Query Exports
+// ============================================================================
+
+@export("bs_hit_test")
+pub fn bs_hit_test(handle: u64, x: f32, y: f32) -> i32 {
+    if handle == 0u64 {
+        return -1i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        if s.bar_visibility_spring.position <= 0.05 {
+            return -1i32
+        }
+        bloodshard_core.layout.hit_test_shard_id(s.layout, x.to_f64(), y.to_f64())
+    }
+    res ?? -1i32
+}
+
+@export("bs_on_pointer_move")
+pub fn bs_on_pointer_move(handle: u64, x: f32, y: f32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.on_pointer_move(x.to_f64(), y.to_f64())
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_on_pointer_down")
+pub fn bs_on_pointer_down(handle: u64, x: f32, y: f32, button: u32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        if button == 0u32 {
+            s.on_pointer_down(x.to_f64(), y.to_f64())
+        }
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_on_pointer_up")
+pub fn bs_on_pointer_up(handle: u64, x: f32, y: f32, button: u32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        if button == 0u32 {
+            s.on_pointer_up(x.to_f64(), y.to_f64())
+        }
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_on_pointer_leave")
+pub fn bs_on_pointer_leave(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.on_pointer_leave()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_toggle_pill")
+pub fn bs_toggle_pill(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.toggle_pill()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_cycle_theme")
+pub fn bs_cycle_theme(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.cycle_theme()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_cycle_motion")
+pub fn bs_cycle_motion(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.cycle_motion()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_surface_bounds")
+pub fn bs_get_surface_bounds(handle: u64, mut out_bounds: BsSurfaceBounds) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_bounds.surface_width = s.layout.surface_w.to_f32()
+        out_bounds.surface_height = s.layout.surface_h.to_f32()
+        out_bounds.bar_y = s.layout.bar_y.to_f32()
+        out_bounds.bar_height = s.layout.bar_h.to_f32()
+        out_bounds.visible_opacity = bloodshard_core.motion.clamp_f64(s.bar_visibility_spring.position, 0.0, 1.0).to_f32()
+        out_bounds.bar_hide_offset = s.layout.bar_hide_offset.to_f32()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_palette")
+pub fn bs_get_palette(handle: u64, mut out_palette: BsPalette) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        fill_palette_out(s, mut out_palette)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_set_tray_state")
+pub fn bs_set_tray_state(handle: u64, visible: u8, width_dip: f32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_tray_state(visible != 0u8, width_dip.to_f64())
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_shard")
+pub fn bs_get_shard(handle: u64, shard_id: u32, mut out_shard: BsShardRender) -> i32 {
+    if handle == 0u64 || shard_id >= 7u32 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let vis_alpha = bloodshard_core.motion.clamp_f64(s.bar_visibility_spring.position, 0.0, 1.0)
+        let p = s.palette
+        out_shard._pad0 = 0u8
+
+        match shard_id {
+            0u32 => {
+                let is_hov = s.hovered is .DockItem { .. }
+                let hov_t: f64 = if is_hov { 1.0 } else { 0.0 }
+                let elev: f64 = 0.45 + hov_t * 0.20
+                out_shard.rect = to_bs_rect(s.layout.dock_rect, s.layout.corner_radius)
+                out_shard.fill = to_bs_color(p.surface)
+                out_shard.border = to_bs_color(if is_hov { p.border_highlight } else { p.border })
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = elev.to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.dock_visible)
+                out_shard.hovered = bool_to_u8(is_hov)
+                out_shard.active = 0u8
+            },
+            1u32 => {
+                let hov_t = bloodshard_core.motion.clamp_f64(s.pill_hover_spring.position, 0.0, 1.0)
+                let fill = p.pill_surface.blend(p.surface_elevated, hov_t * 0.45)
+                let border = if s.home_open { p.accent.with_alpha(150u8) } else { p.border.blend(p.border_highlight, hov_t) }
+                out_shard.rect = to_bs_rect(s.layout.pill_rect, s.layout.pill_corner_radius)
+                out_shard.fill = to_bs_color(fill)
+                out_shard.border = to_bs_color(border)
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = (0.55 + hov_t * 0.25).to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.pill_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .Pill)
+                out_shard.active = bool_to_u8(s.home_open)
+            },
+            2u32 => {
+                let hov_t = bloodshard_core.motion.clamp_f64(s.telemetry_hover_spring.position, 0.0, 1.0)
+                let fill = p.surface.blend(p.surface_elevated, hov_t * 0.45)
+                let alert = s.telemetry.thermal_level.to_u8()
+                let border = if alert >= 2u8 {
+                    s.telemetry_thermal_color().with_alpha(160u8)
+                } else {
+                    p.border.blend(p.border_highlight, hov_t)
+                }
+                out_shard.rect = to_bs_rect(s.layout.telemetry_rect, s.layout.corner_radius)
+                out_shard.fill = to_bs_color(fill)
+                out_shard.border = to_bs_color(border)
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = (0.45 + hov_t * 0.20).to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.telemetry_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .Telemetry)
+                out_shard.active = bool_to_u8(alert >= 2u8)
+            },
+            3u32 => {
+                let hov_t = bloodshard_core.motion.clamp_f64(s.ai_hover_spring.position, 0.0, 1.0)
+                let fill = p.surface.blend(p.surface_elevated, hov_t * 0.45)
+                let border = p.border.blend(p.border_highlight, hov_t)
+                out_shard.rect = to_bs_rect(s.layout.ai_rect, s.layout.corner_radius)
+                out_shard.fill = to_bs_color(fill)
+                out_shard.border = to_bs_color(border)
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = (0.45 + hov_t * 0.20).to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.ai_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .AiLimits)
+                out_shard.active = bool_to_u8(s.ai_limits.available)
+            },
+            4u32 => {
+                let open_t = bloodshard_core.motion.clamp_f64(s.home_spring.position, 0.0, 1.0)
+                out_shard.rect = to_bs_rect(s.layout.home_panel_rect, bloodshard_core.layout.HOME_PANEL_RADIUS)
+                out_shard.fill = to_bs_color(p.surface_elevated)
+                out_shard.border = to_bs_color(p.border_highlight)
+                out_shard.opacity = (vis_alpha * open_t).to_f32()
+                out_shard.elevation = (0.85 * open_t).to_f32()
+                out_shard.hover_t = open_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.home_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .HomeAction { .. })
+                out_shard.active = bool_to_u8(s.home_open)
+            },
+            5u32 => {
+                let hov_t = bloodshard_core.motion.clamp_f64(s.search_hover_spring.position, 0.0, 1.0)
+                let fill = p.surface.blend(p.surface_elevated, hov_t * 0.55)
+                let border = if s.launcher.open { p.accent.with_alpha(180u8) } else { p.border.blend(p.border_highlight, hov_t) }
+                out_shard.rect = to_bs_rect(s.layout.search_rect, s.layout.corner_radius)
+                out_shard.fill = to_bs_color(fill)
+                out_shard.border = to_bs_color(border)
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = (0.48 + hov_t * 0.24).to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.search_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .Search)
+                out_shard.active = bool_to_u8(s.launcher.open)
+            },
+            _ => {
+                let hov_t = bloodshard_core.motion.clamp_f64(s.tray_hover_spring.position, 0.0, 1.0)
+                let fill = p.surface.blend(p.surface_elevated, hov_t * 0.45)
+                let border = p.border.blend(p.border_highlight, hov_t)
+                out_shard.rect = to_bs_rect(s.layout.tray_rect, s.layout.corner_radius)
+                out_shard.fill = to_bs_color(fill)
+                out_shard.border = to_bs_color(border)
+                out_shard.opacity = vis_alpha.to_f32()
+                out_shard.elevation = (0.45 + hov_t * 0.22).to_f32()
+                out_shard.hover_t = hov_t.to_f32()
+                out_shard.visible = bool_to_u8(s.layout.tray_visible)
+                out_shard.hovered = bool_to_u8(s.hovered is .Tray)
+                out_shard.active = 0u8
+            },
+        }
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_app_count")
+pub fn bs_get_app_count(handle: u64) -> u32 {
+    if handle == 0u64 {
+        return 0u32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, u32>(handle) { s =>
+        s.dock_apps.len().to_u32()
+    }
+    res ?? 0u32
+}
+
+@export("bs_get_app_item")
+pub fn bs_get_app_item(handle: u64, index: u32, mut out_item: BsAppItemRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let idx = index.to_u64()
+        if idx >= s.dock_apps.len() || idx >= s.layout.dock_base_items.len() {
+            return 0i32
+        }
+        let app = s.dock_apps[idx]
+        let base_r = s.layout.dock_base_items[idx]
+        let hov = app.hover_spring.position
+        let prs = app.press_spring.position
+        let lift_sign: f64 = if s.config.position is .Top { 1.0 } else { -1.0 }
+        let scale_f = bloodshard_core.motion.clamp_f64(s.config.bar_scale, 0.75, 1.5)
+        let offset_y: f64 = (hov * s.config.hover_lift * scale_f - prs * bloodshard_core.layout.DOCK_PRESS_DIP * scale_f) * lift_sign
+        let item_scale = bloodshard_core.motion.clamp_f64(1.0 + (hov * 0.14) - (prs * 0.08), 0.85, 1.25)
+
+        let ind_w: f64 = if app.is_active {
+            16.0 * scale_f
+        } else if app.is_running {
+            6.0 * scale_f
+        } else {
+            0.0
+        }
+        let ind_col = if app.is_active || app.has_alert {
+            s.palette.accent
+        } else {
+            s.palette.text_secondary
+        }
+        let is_hov = match s.hovered {
+            .DockItem { index: hi } => hi == index,
+            _ => false,
+        }
+
+        out_item.app_id = app.app_id
+        out_item.rect = to_bs_rect(base_r, 10.0 * scale_f)
+        out_item.offset_y = offset_y.to_f32()
+        out_item.scale = item_scale.to_f32()
+        out_item.hover_t = bloodshard_core.motion.clamp_f64(hov, 0.0, 1.0).to_f32()
+        out_item.press_t = bloodshard_core.motion.clamp_f64(prs, 0.0, 1.0).to_f32()
+        out_item.indicator_width = ind_w.to_f32()
+        out_item.indicator_color = to_bs_color(ind_col)
+        out_item.is_running = bool_to_u8(app.is_running)
+        out_item.is_focused = bool_to_u8(app.is_active)
+        out_item.is_pinned = bool_to_u8(app.is_pinned)
+        out_item.is_hovered = bool_to_u8(is_hov)
+        out_item._pad0 = 0u32
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_pill")
+pub fn bs_get_pill(handle: u64, mut out_pill: BsPillRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let actions = s.layout.home_actions.view_of()
+        let hovered_btn = match s.hovered {
+            .HomeAction { index } => index.to_i32(),
+            _ => -1i32,
+        }
+        out_pill.pill_rect = to_bs_rect(s.layout.pill_rect, s.layout.pill_corner_radius)
+        out_pill.panel_rect = to_bs_rect(s.layout.home_panel_rect, bloodshard_core.layout.HOME_PANEL_RADIUS)
+        out_pill.open_t = bloodshard_core.motion.clamp_f64(s.home_spring.position, 0.0, 1.0).to_f32()
+        out_pill.is_open = bool_to_u8(s.home_open)
+        out_pill.has_media = bool_to_u8(s.media.has_session)
+        out_pill.is_playing = bool_to_u8(s.media.is_playing)
+        out_pill.mic_muted = bool_to_u8(s.media.mic_muted)
+        out_pill.media_progress = s.media.progress.to_f32()
+        out_pill.hour = s.clock_hour
+        out_pill.minute = s.clock_minute
+        out_pill.second = s.clock_second
+        out_pill.theme = s.config.theme.to_u8().to_u32()
+        out_pill.motion_preset = s.config.motion.to_u8().to_u32()
+        out_pill.btn_media_prev = btn_rect_at(actions, 0u64)
+        out_pill.btn_media_play_pause = btn_rect_at(actions, 1u64)
+        out_pill.btn_media_next = btn_rect_at(actions, 2u64)
+        out_pill.btn_theme_toggle = btn_rect_at(actions, 3u64)
+        out_pill.btn_motion_cycle = btn_rect_at(actions, 4u64)
+        out_pill.btn_open_config = btn_rect_at(actions, 5u64)
+        out_pill.btn_quit = btn_rect_at(actions, 6u64)
+        out_pill.btn_open_studio = btn_rect_at(actions, 7u64)
+        out_pill.hovered_button = hovered_btn
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_telemetry")
+pub fn bs_get_telemetry(handle: u64, mut out_tel: BsTelemetryRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let theme = s.config.theme
+        let t = s.telemetry
+        out_tel.cpu_pct = t.smooth_cpu.to_f32()
+        out_tel.ram_pct = t.smooth_ram.to_f32()
+        out_tel.gpu_pct = t.smooth_gpu.to_f32()
+        out_tel.cpu_temp_c = t.cpu_temp_c.to_f32()
+        out_tel.gpu_temp_c = t.gpu_temp_c.to_f32()
+        out_tel.max_temp_c = t.smooth_temp_c.to_f32()
+        out_tel.alert_level = t.thermal_level.to_u8().to_u32()
+        out_tel.cpu_color = to_bs_color(bloodshard_core.shell_state.usage_pct_color(t.smooth_cpu, theme))
+        out_tel.ram_color = to_bs_color(bloodshard_core.shell_state.usage_pct_color(t.smooth_ram, theme))
+        out_tel.gpu_color = to_bs_color(bloodshard_core.shell_state.usage_pct_color(t.smooth_gpu, theme))
+        out_tel.temp_color = to_bs_color(s.telemetry_thermal_color())
+        out_tel.gpu_available = bool_to_u8(t.gpu_available)
+        out_tel.temp_available = bool_to_u8(t.temp_available)
+        out_tel._pad0 = 0u8
+        out_tel._pad1 = 0u8
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_get_ai")
+pub fn bs_get_ai(handle: u64, mut out_ai: BsAiRender) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let prog = bloodshard_core.motion.clamp_f64(s.ai_limits.ring_spring.position, 0.0, 1.0)
+        out_ai.ring_progress = prog.to_f32()
+        out_ai.ring_color = to_bs_color(bloodshard_core.shapes.ai_usage_color(prog, s.config.theme))
+        out_ai.track_color = to_bs_color(s.palette.ai_ring_track)
+        out_ai.remaining_mins = s.ai_limits.remaining_mins
+        out_ai.alert_level = bloodshard_core.shell_state.ai_alert_level(prog)
+        out_ai.available = bool_to_u8(s.ai_limits.available)
+        out_ai.visible = bool_to_u8(s.layout.ai_visible)
+        out_ai._pad0 = 0u8
+        out_ai._pad1 = 0u8
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_poll_action")
+pub fn bs_poll_action(handle: u64, mut out_action: BsAction) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let act = s.pop_action()
+        out_action._pad0 = 0u32
+        match act {
+            .None => {
+                out_action.kind = BS_ACTION_NONE
+                out_action.payload_u64 = 0u64
+                0i32
+            },
+            .FocusApp { app_id } => {
+                out_action.kind = BS_ACTION_FOCUS_APP
+                out_action.payload_u64 = app_id
+                1i32
+            },
+            .LaunchApp { app_id } => {
+                out_action.kind = BS_ACTION_LAUNCH_APP
+                out_action.payload_u64 = app_id
+                1i32
+            },
+            .MediaPlayPause => {
+                out_action.kind = BS_ACTION_MEDIA_PLAY_PAUSE
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .MediaPrev => {
+                out_action.kind = BS_ACTION_MEDIA_PREV
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .MediaNext => {
+                out_action.kind = BS_ACTION_MEDIA_NEXT
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .OpenConfig => {
+                out_action.kind = BS_ACTION_OPEN_CONFIG
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .SaveConfig => {
+                out_action.kind = BS_ACTION_SAVE_CONFIG
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .Quit => {
+                out_action.kind = BS_ACTION_QUIT
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .ToggleMic => {
+                out_action.kind = BS_ACTION_TOGGLE_MIC
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .OpenLauncher => {
+                out_action.kind = BS_ACTION_OPEN_LAUNCHER
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .OpenStudio { tab_hint } => {
+                out_action.kind = BS_ACTION_OPEN_STUDIO
+                out_action.payload_u64 = tab_hint
+                1i32
+            },
+            .PinToggle { item_id } => {
+                out_action.kind = BS_ACTION_PIN_TOGGLE
+                out_action.payload_u64 = item_id
+                1i32
+            },
+            .ToggleEditMode => {
+                out_action.kind = BS_ACTION_TOGGLE_EDIT_MODE
+                out_action.payload_u64 = 0u64
+                1i32
+            },
+            .ApplyAccent { r, g, b } => {
+                out_action.kind = BS_ACTION_APPLY_ACCENT
+                out_action.payload_u64 = (r.to_u64() * 65536u64) + (g.to_u64() * 256u64) + b.to_u64()
+                1i32
+            },
+        }
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Search Anything Launcher Exports (v2 + v3)
+// ============================================================================
+
+@export("bs_launcher_clear_items")
+pub fn bs_launcher_clear_items(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.clear_items()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_add_item")
+pub fn bs_launcher_add_item(
+    handle: u64,
+    id: u64,
+    category: u32,
+    pinned: u8,
+    title_bytes: [u8],
+    sub_bytes: [u8],
+) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let title = std.text.from_utf8_slice(title_bytes) ?? ""
+    let sub = std.text.from_utf8_slice(sub_bytes) ?? ""
+    let cat = bloodshard_core.launcher.ItemCategory.from_u32(category)
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.add_item(id, cat, pinned != 0u8, move title, move sub)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_set_open")
+pub fn bs_launcher_set_open(handle: u64, open: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_launcher_open(open != 0u8)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_set_category_filter")
+pub fn bs_launcher_set_category_filter(handle: u64, category: i32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.set_category_filter(category)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_set_query")
+pub fn bs_launcher_set_query(handle: u64, query_bytes: [u8]) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let q = std.text.from_utf8_slice(query_bytes) ?? ""
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.set_query(move q)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_move_selection")
+pub fn bs_launcher_move_selection(handle: u64, delta: i32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.move_selection(delta)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_set_selection")
+pub fn bs_launcher_set_selection(handle: u64, index: u32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.set_selection(index)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_get_state")
+pub fn bs_launcher_get_state(handle: u64, mut out_state: BsLauncherState) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_state.open = bool_to_u8(s.launcher.open)
+        out_state.has_calc_result = bool_to_u8(!s.launcher.calc_preview.is_empty())
+        out_state._pad0 = 0u8
+        out_state._pad1 = 0u8
+        out_state.open_progress = bloodshard_core.motion.clamp_f64(s.launcher.open_spring.position, 0.0, 1.0).to_f32()
+        out_state.selected_index = s.launcher.selected_index
+        out_state.result_count = s.launcher.results.len().to_u32()
+        out_state.category_filter = s.launcher.category_filter
+        out_state.total_items = s.launcher.items.len().to_u32()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_get_result")
+pub fn bs_launcher_get_result(handle: u64, rank_index: u32, mut out_hit: BsLauncherHit) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let idx = rank_index.to_u64()
+        if idx >= s.launcher.results.len() {
+            return 0i32
+        }
+        let hit = s.launcher.results[idx]
+        out_hit.item_id = hit.item_id
+        out_hit.title_match_mask = hit.title_match_mask
+        out_hit.score = hit.score
+        out_hit.category = hit.category.to_u8()
+        out_hit.pinned = bool_to_u8(hit.pinned)
+        out_hit._pad0 = 0u8
+        out_hit._pad1 = 0u8
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_get_calc_preview")
+pub fn bs_launcher_get_calc_preview(handle: u64, mut out_buf: [u8]) -> u32 {
+    if handle == 0u64 {
+        return 0u32
+    }
+    let preview_opt = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, str>(handle) { s =>
+        s.launcher.calc_preview.clone()
+    }
+    if preview_opt is .Some(preview) {
+        if preview.is_empty() {
+            0u32
+        } else {
+            copy_str_to_buf(preview, mut out_buf)
+        }
+    } else {
+        0u32
+    }
+}
+
+@export("bs_launcher_record_launch")
+pub fn bs_launcher_record_launch(handle: u64, item_id: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.record_launch(item_id)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_get_color_preview")
+pub fn bs_launcher_get_color_preview(handle: u64, mut out_color: BsColorPreview) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let c = s.launcher.color_preview
+        out_color.valid = bool_to_u8(c.valid)
+        out_color.r = c.r
+        out_color.g = c.g
+        out_color.b = c.b
+        out_color.h = c.h.to_f32()
+        out_color.s = c.s.to_f32()
+        out_color.l = c.l.to_f32()
+        if c.valid { 1i32 } else { 0i32 }
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_set_origin_rect")
+pub fn bs_launcher_set_origin_rect(handle: u64, x: f32, y: f32, w: f32, h: f32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.launcher.set_origin_rect(x.to_f64(), y.to_f64(), w.to_f64(), h.to_f64())
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_launcher_get_morph_rect")
+pub fn bs_launcher_get_morph_rect(
+    handle: u64,
+    target_x: f32,
+    target_y: f32,
+    target_w: f32,
+    target_h: f32,
+    mut out_rect: BsRect,
+    mut out_radius: f32,
+    mut out_alpha: f32,
+) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let target = bloodshard_core.layout.Rect.new(
+            target_x.to_f64(),
+            target_y.to_f64(),
+            target_w.to_f64(),
+            target_h.to_f64(),
+        )
+        let m = s.launcher.compute_morph_rect(s.config.search_morph_anim, target)
+        out_rect = to_bs_rect(m.rect, m.radius)
+        out_radius = m.radius.to_f32()
+        out_alpha = m.alpha.to_f32()
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Customization Studio Exports (v2)
+// ============================================================================
+
+@export("bs_studio_set_open")
+pub fn bs_studio_set_open(handle: u64, open: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_studio_open(open != 0u8)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_studio_set_tab")
+pub fn bs_studio_set_tab(handle: u64, tab_id: u32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.set_studio_tab(tab_id)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_studio_get_state")
+pub fn bs_studio_get_state(handle: u64, mut out_state: BsStudioState) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_state.open = bool_to_u8(s.studio.open)
+        out_state._pad0 = 0u8
+        out_state._pad1 = 0u8
+        out_state._pad2 = 0u8
+        out_state.open_progress = bloodshard_core.motion.clamp_f64(s.studio.open_spring.position, 0.0, 1.0).to_f32()
+        out_state.active_tab = s.studio.active_tab
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Interactive Edit Mode Exports (v3: Magnetic Snap, Detach, Fuse & Nudge)
+// ============================================================================
+
+@export("bs_edit_set_active")
+pub fn bs_edit_set_active(handle: u64, active: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.edit_mode.set_active(active != 0u8)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_get_state")
+pub fn bs_edit_get_state(handle: u64, mut out_state: BsEditState) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let gcount = if s.edit_mode.guides.len() > 8u64 { 8u64 } else { s.edit_mode.guides.len() }
+        out_state.active = bool_to_u8(s.edit_mode.active)
+        out_state.dragging = bool_to_u8(s.edit_mode.dragging)
+        out_state.snap_enabled = bool_to_u8(s.edit_mode.snap_enabled)
+        out_state._pad0 = 0u8
+        out_state.selected_shard = s.edit_mode.selected_shard
+        out_state.guide_count = gcount.to_u32()
+        out_state.drag_x = s.edit_mode.drag_x.to_f32()
+        out_state.drag_y = s.edit_mode.drag_y.to_f32()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_select_shard")
+pub fn bs_edit_select_shard(handle: u64, shard_id: i32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.edit_mode.select_shard(shard_id)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_begin_drag")
+pub fn bs_edit_begin_drag(handle: u64, shard_id: u32, pointer_x: f32, pointer_y: f32) -> i32 {
+    if handle == 0u64 || shard_id >= 7u32 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let rects = s.shard_rects_snapshot()
+        let ok = s.edit_mode.begin_drag(
+            shard_id.to_i32(),
+            rects[shard_id.to_u64()],
+            pointer_x.to_f64(),
+            pointer_y.to_f64(),
+        )
+        if ok { 1i32 } else { 0i32 }
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_drag_to")
+pub fn bs_edit_drag_to(handle: u64, pointer_x: f32, pointer_y: f32, bypass_snap: u8) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let rects = s.shard_rects_snapshot()
+        let params = bloodshard_core.edit_mode.DragParams {
+            raw_x: pointer_x.to_f64(),
+            raw_y: pointer_y.to_f64(),
+            surface_w: s.layout.surface_w,
+            surface_h: s.layout.surface_h,
+            shard_spacing: s.config.shard_gap,
+            bypass_snap: bypass_snap != 0u8,
+        }
+        let ok = s.edit_mode.drag_to(rects.view_of(), params)
+        if ok {
+            s.rebuild_layout()
+            1i32
+        } else {
+            0i32
+        }
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_end_drag")
+pub fn bs_edit_end_drag(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.edit_mode.end_drag()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_nudge")
+pub fn bs_edit_nudge(handle: u64, dx: f32, dy: f32) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let rects = s.shard_rects_snapshot()
+        let ok = s.edit_mode.nudge(
+            rects.view_of(),
+            s.layout.surface_w,
+            s.layout.surface_h,
+            dx.to_f64(),
+            dy.to_f64(),
+        )
+        if ok {
+            s.rebuild_layout()
+            1i32
+        } else {
+            0i32
+        }
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_reset_layout")
+pub fn bs_edit_reset_layout(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.edit_mode.reset_layout()
+        s.rebuild_layout()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_get_shard_override")
+pub fn bs_edit_get_shard_override(
+    handle: u64,
+    shard_id: u32,
+    mut out_override: BsShardLayoutOverride,
+) -> i32 {
+    if handle == 0u64 || shard_id >= 7u32 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let ov = s.edit_mode.get_override(shard_id)
+        out_override.shard_id = ov.shard_id
+        out_override.monitor_index = ov.monitor_index
+        out_override.x = ov.x.to_f32()
+        out_override.y = ov.y.to_f32()
+        out_override.fused_group = ov.fused_group
+        out_override.has_custom_pos = bool_to_u8(ov.has_custom_pos)
+        out_override._pad = [0u8, 0u8, 0u8]
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_set_shard_override")
+pub fn bs_edit_set_shard_override(handle: u64, override_in: BsShardLayoutOverride) -> i32 {
+    if handle == 0u64 || override_in.shard_id >= 7u32 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        let ov = bloodshard_core.edit_mode.ShardOverride {
+            shard_id: override_in.shard_id,
+            monitor_index: override_in.monitor_index,
+            x: override_in.x.to_f64(),
+            y: override_in.y.to_f64(),
+            fused_group: override_in.fused_group,
+            has_custom_pos: override_in.has_custom_pos != 0u8,
+        }
+        s.edit_mode.set_override(ov)
+        s.rebuild_layout()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_edit_get_guide")
+pub fn bs_edit_get_guide(handle: u64, index: u32, mut out_guide: BsSnapGuide) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        let idx = index.to_u64()
+        if idx >= s.edit_mode.guides.len() || idx >= 8u64 {
+            return 0i32
+        }
+        let g = s.edit_mode.guides[idx]
+        out_guide.x1 = g.x1.to_f32()
+        out_guide.y1 = g.y1.to_f32()
+        out_guide.x2 = g.x2.to_f32()
+        out_guide.y2 = g.y2.to_f32()
+        out_guide.orientation = g.orientation.to_u8()
+        out_guide.kind = g.kind.to_u8()
+        out_guide._pad = [0u8, 0u8]
+        1i32
+    }
+    res ?? 0i32
+}
+
+// ============================================================================
+// Dynamic Pill Live Event / Agent Bridge & Screenshot Fly-In Exports (v3)
+// ============================================================================
+
+@export("bs_pill_push_event")
+pub fn bs_pill_push_event(
+    handle: u64,
+    kind: u8,
+    ttl_secs: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.pill_push_event(kind, ttl_secs.to_f64(), r, g, b)
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_pill_clear_event")
+pub fn bs_pill_clear_event(handle: u64) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box_mut<bloodshard_core.shell_state.ShellState, i32>(handle) { mut s =>
+        s.pill_clear_event()
+        1i32
+    }
+    res ?? 0i32
+}
+
+@export("bs_pill_get_event_state")
+pub fn bs_pill_get_event_state(handle: u64, mut out_event: BsPillEventState) -> i32 {
+    if handle == 0u64 {
+        return 0i32
+    }
+    let res = std.hot.try_with_box<bloodshard_core.shell_state.ShellState, i32>(handle) { s =>
+        out_event.active = bool_to_u8(s.pill_event.active)
+        out_event.kind = s.pill_event.kind
+        out_event.accent_r = s.pill_event.accent_r
+        out_event.accent_g = s.pill_event.accent_g
+        out_event.accent_b = s.pill_event.accent_b
+        out_event._pad = [0u8, 0u8, 0u8]
+        out_event.expand_progress = bloodshard_core.motion.clamp_f64(s.pill_event.expand_spring.position, 0.0, 1.0).to_f32()
+        out_event.remaining_secs = if s.pill_event.remaining_secs > 0.0 { s.pill_event.remaining_secs.to_f32() } else { 0.0f32 }
+        1i32
+    }
+    res ?? 0i32
+}

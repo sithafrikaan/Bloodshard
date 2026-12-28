@@ -1,0 +1,677 @@
+namespace bloodshard_core.config
+
+/// Floating bar placement on the monitor work area.
+@derive(Copy, Eq, Show)
+pub enum BarPosition {
+    Bottom,
+    Top,
+}
+
+/// Data source mode for the optional AI Plan Limits shard.
+@derive(Copy, Eq, Show)
+pub enum AiLimitsSource {
+    Off,
+    LocalFile,
+    Https,
+}
+
+/// Multi-display bar placement mode.
+@derive(Copy, Eq, Show)
+pub enum MonitorMode {
+    Primary,
+    Specific,
+    All,
+}
+
+/// Global Search Anything hotkey preset.
+@derive(Copy, Eq, Show)
+pub enum LauncherHotkey {
+    AltSpace,
+    CtrlSpace,
+    WinSpace,
+    Disabled,
+}
+
+/// Full BloodShard v0.02 user configuration (stored in %LOCALAPPDATA%\BloodShard\config.toml).
+@derive(Eq, Show)
+pub struct Config {
+    // Core placement, theme, motion
+    pub position: BarPosition
+    pub theme: bloodshard_core.shapes.ThemeMode
+    pub motion: bloodshard_core.motion.MotionPreset
+    pub show_dock: bool
+    pub show_pill: bool
+    pub show_telemetry: bool
+    pub show_ai_limits: bool
+    pub show_search_shard: bool
+    pub reduced_motion: bool
+    pub auto_hide_fullscreen: bool
+    pub try_mode: bool
+
+    // Glass & Theme (v0.02 Customization Studio)
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub use_wallpaper_accent: bool
+    pub glass_opacity: f64
+    pub wallpaper_tint_strength: f64
+    pub corner_radius: f64
+    pub border_glow: f64
+
+    // Displays & Layout
+    pub monitor_mode: MonitorMode
+    pub target_monitor: u32
+    pub bar_margin: f64
+    pub horizontal_offset: f64
+    pub bar_scale: f64
+    pub shard_gap: f64
+
+    // Motion Physics overrides
+    pub custom_stiffness: f64
+    pub custom_damping: f64
+    pub hover_lift: f64
+
+    // Shards, Clock & Telemetry
+    pub clock_24h: bool
+    pub clock_show_seconds: bool
+    pub show_cpu: bool
+    pub show_ram: bool
+    pub show_gpu: bool
+    pub temp_warn_c: f64
+    pub temp_crit_c: f64
+
+    // Launcher & Game Safety
+    pub launcher_hotkey: LauncherHotkey
+    pub suppress_hotkey_in_game: bool
+    pub index_games: bool
+    pub index_apps: bool
+    pub index_windows: bool
+    pub index_commands: bool
+
+    // v0.03 Living Pill, Telemetry, Edit Mode & Opt-In Safety Flags
+    pub search_morph_anim: u8
+    pub audio_reactive_pill: bool
+    pub thermal_pulse_glow: bool
+    pub show_network_stats: bool
+    pub auto_switch_profiles: bool
+    pub single_monitor_prtsc: bool
+    pub screenshot_flyin_enabled: bool
+    pub edit_mode_snap: bool
+    pub edit_mode_snap_px: f64
+
+    // AI Limits source
+    pub ai_source: AiLimitsSource
+    pub ai_endpoint: str
+}
+
+pub fn BarPosition.to_u8(pos: BarPosition) -> u8 {
+    match pos {
+        .Bottom => 0u8,
+        .Top => 1u8,
+    }
+}
+
+pub fn BarPosition.to_u32(pos: BarPosition) -> u32 {
+    match pos {
+        .Bottom => 0u32,
+        .Top => 1u32,
+    }
+}
+
+pub fn BarPosition.from_u8(code: u8) -> BarPosition {
+    match code {
+        1u8 => .Top,
+        _ => .Bottom,
+    }
+}
+
+pub fn BarPosition.from_u32(code: u32) -> BarPosition {
+    match code {
+        1u32 => .Top,
+        _ => .Bottom,
+    }
+}
+
+pub fn AiLimitsSource.to_u8(src: AiLimitsSource) -> u8 {
+    match src {
+        .Off => 0u8,
+        .LocalFile => 1u8,
+        .Https => 2u8,
+    }
+}
+
+pub fn AiLimitsSource.from_u8(code: u8) -> AiLimitsSource {
+    match code {
+        0u8 => .Off,
+        2u8 => .Https,
+        _ => .LocalFile,
+    }
+}
+
+pub fn MonitorMode.to_u32(m: MonitorMode) -> u32 {
+    match m {
+        .Primary => 0u32,
+        .Specific => 1u32,
+        .All => 2u32,
+    }
+}
+
+pub fn MonitorMode.from_u32(code: u32) -> MonitorMode {
+    match code {
+        1u32 => .Specific,
+        2u32 => .All,
+        _ => .Primary,
+    }
+}
+
+pub fn LauncherHotkey.to_u32(h: LauncherHotkey) -> u32 {
+    match h {
+        .AltSpace => 0u32,
+        .CtrlSpace => 1u32,
+        .WinSpace => 2u32,
+        .Disabled => 3u32,
+    }
+}
+
+pub fn LauncherHotkey.from_u32(code: u32) -> LauncherHotkey {
+    match code {
+        1u32 => .CtrlSpace,
+        2u32 => .WinSpace,
+        3u32 => .Disabled,
+        _ => .AltSpace,
+    }
+}
+
+pub fn Config.default() -> Config {
+    Config {
+        position: .Bottom,
+        theme: .Dark,
+        motion: .Smooth,
+        show_dock: true,
+        show_pill: true,
+        show_telemetry: true,
+        show_ai_limits: true,
+        show_search_shard: true,
+        reduced_motion: false,
+        auto_hide_fullscreen: true,
+        try_mode: true,
+
+        accent_r: 225u8,
+        accent_g: 29u8,
+        accent_b: 72u8,
+        use_wallpaper_accent: false,
+        glass_opacity: 0.78,
+        wallpaper_tint_strength: 0.35,
+        corner_radius: 18.0,
+        border_glow: 0.45,
+
+        monitor_mode: .Primary,
+        target_monitor: 0u32,
+        bar_margin: 10.0,
+        horizontal_offset: 0.0,
+        bar_scale: 1.0,
+        shard_gap: 10.0,
+
+        custom_stiffness: 0.0,
+        custom_damping: 0.0,
+        hover_lift: 5.0,
+
+        clock_24h: true,
+        clock_show_seconds: false,
+        show_cpu: true,
+        show_ram: true,
+        show_gpu: true,
+        temp_warn_c: 75.0,
+        temp_crit_c: 88.0,
+
+        launcher_hotkey: .AltSpace,
+        suppress_hotkey_in_game: true,
+        index_games: true,
+        index_apps: true,
+        index_windows: true,
+        index_commands: true,
+
+        search_morph_anim: 0u8,
+        audio_reactive_pill: true,
+        thermal_pulse_glow: true,
+        show_network_stats: true,
+        auto_switch_profiles: false,
+        single_monitor_prtsc: false,
+        screenshot_flyin_enabled: true,
+        edit_mode_snap: true,
+        edit_mode_snap_px: 12.0,
+
+        ai_source: .LocalFile,
+        ai_endpoint: "",
+    }
+}
+
+/// Returns the effective motion preset taking OS reduced-motion preference into account.
+pub fn Config.effective_motion(c: Config) -> bloodshard_core.motion.MotionPreset {
+    if c.reduced_motion {
+        .Calm
+    } else {
+        c.motion
+    }
+}
+
+/// Clamps numeric fields to safe visual ranges and ensures at least one shard stays visible.
+pub fn Config.validate(mut c: Config) {
+    c.bar_margin = bloodshard_core.motion.clamp_f64(c.bar_margin, 0.0, 48.0)
+    c.shard_gap = bloodshard_core.motion.clamp_f64(c.shard_gap, 4.0, 32.0)
+    c.horizontal_offset = bloodshard_core.motion.clamp_f64(c.horizontal_offset, -400.0, 400.0)
+    c.bar_scale = bloodshard_core.motion.clamp_f64(c.bar_scale, 0.75, 1.5)
+    c.corner_radius = bloodshard_core.motion.clamp_f64(c.corner_radius, 8.0, 28.0)
+    c.wallpaper_tint_strength = bloodshard_core.motion.clamp_f64(c.wallpaper_tint_strength, 0.0, 1.0)
+    c.border_glow = bloodshard_core.motion.clamp_f64(c.border_glow, 0.0, 1.0)
+    c.hover_lift = bloodshard_core.motion.clamp_f64(c.hover_lift, 0.0, 18.0)
+
+    if c.custom_stiffness > 0.0 {
+        c.custom_stiffness = bloodshard_core.motion.clamp_f64(c.custom_stiffness, 40.0, 1200.0)
+    } else {
+        c.custom_stiffness = 0.0
+    }
+    if c.custom_damping > 0.0 {
+        c.custom_damping = bloodshard_core.motion.clamp_f64(c.custom_damping, 5.0, 100.0)
+    } else {
+        c.custom_damping = 0.0
+    }
+
+    c.temp_warn_c = bloodshard_core.motion.clamp_f64(c.temp_warn_c, 40.0, 105.0)
+    c.temp_crit_c = bloodshard_core.motion.clamp_f64(c.temp_crit_c, c.temp_warn_c + 4.0, 115.0)
+    if c.search_morph_anim > 2u8 {
+        c.search_morph_anim = 0u8
+    }
+    c.edit_mode_snap_px = bloodshard_core.motion.clamp_f64(c.edit_mode_snap_px, 2.0, 40.0)
+
+    if c.glass_opacity <= 0.0 {
+        c.glass_opacity = 0.78
+    } else {
+        c.glass_opacity = bloodshard_core.motion.clamp_f64(c.glass_opacity, 0.35, 0.98)
+    }
+    if !c.show_dock && !c.show_pill && !c.show_telemetry && !c.show_ai_limits && !c.show_search_shard {
+        c.show_pill = true
+    }
+    if c.ai_source is .Off {
+        c.show_ai_limits = false
+    }
+}
+
+priv fn strip_comment(line: str) -> str {
+    let mut_out = std.bytes.Bytes.new()
+    let in_quotes = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 34u8 {
+            in_quotes = !in_quotes
+            mut_out.push_byte(b)
+        } else if b == 35u8 && !in_quotes {
+            break
+        } else {
+            mut_out.push_byte(b)
+        }
+    }
+    mut_out.to_str() ?? ""
+}
+
+priv fn unquote(raw: str) -> str {
+    let s = raw.trim()
+    if s.len() >= 2 && s.byte(0) == 34u8 && s.byte(s.len() - 1) == 34u8 {
+        s[1..(s.len() - 1)].clone()
+    } else if s.len() >= 2 && s.byte(0) == 39u8 && s.byte(s.len() - 1) == 39u8 {
+        s[1..(s.len() - 1)].clone()
+    } else {
+        s
+    }
+}
+
+priv fn parse_bool_loose(raw: str, fallback: bool) -> bool {
+    let v = unquote(raw)
+    if v == "true" || v == "1" || v == "yes" || v == "on" {
+        true
+    } else if v == "false" || v == "0" || v == "no" || v == "off" {
+        false
+    } else {
+        fallback
+    }
+}
+
+priv fn parse_u8_clamped(val: str, fallback: u8) -> u8 {
+    let n = std.num.parse_u64(val) ?? fallback.to_u64()
+    if n > 255u64 { 255u8 } else { n.to_u8() }
+}
+
+/// Parses a BloodShard TOML config subset (v1 or v2) into a validated Config.
+pub fn parse_toml(src: str) -> Config {
+    let cfg = Config.default()
+    let section = ""
+    let lines = src.lines()
+
+    for line in lines {
+        let clean = strip_comment(line).trim()
+        if clean.is_empty() {
+            continue
+        }
+        if clean.starts_with("[") && clean.ends_with("]") && clean.len() >= 2 {
+            section = clean[1..(clean.len() - 1)].trim()
+            continue
+        }
+
+        let eq_pos = clean.find("=") ?? 999999u64
+        if eq_pos == 999999u64 || eq_pos == 0 {
+            continue
+        }
+        let key = clean[0..eq_pos].trim()
+        let raw_val = clean[(eq_pos + 1)..clean.len()].trim()
+        let val = unquote(raw_val)
+
+        let full_key = if section.is_empty() {
+            key.clone()
+        } else {
+            "$section.$key"
+        }
+
+        if full_key == "position" || full_key == "bar.position" || full_key == "displays.position" {
+            if val == "top" {
+                cfg.position = .Top
+            } else if val == "bottom" {
+                cfg.position = .Bottom
+            }
+        } else if full_key == "theme" || full_key == "bar.theme" || full_key == "glass.theme" {
+            if val == "light" {
+                cfg.theme = .Light
+            } else if val == "dark" {
+                cfg.theme = .Dark
+            }
+        } else if full_key == "motion" || full_key == "bar.motion" || full_key == "motion.preset" || full_key == "animation" {
+            if val == "snappy" {
+                cfg.motion = .Snappy
+            } else if val == "calm" || val == "none" || val == "reduced" {
+                cfg.motion = .Calm
+            } else if val == "smooth" {
+                cfg.motion = .Smooth
+            }
+        } else if full_key == "reduced_motion" || full_key == "bar.reduced_motion" || full_key == "motion.reduced_motion" {
+            cfg.reduced_motion = parse_bool_loose(raw_val, cfg.reduced_motion)
+        } else if full_key == "auto_hide_fullscreen" || full_key == "bar.auto_hide_fullscreen" || full_key == "launcher.auto_hide_in_fullscreen_game" {
+            cfg.auto_hide_fullscreen = parse_bool_loose(raw_val, cfg.auto_hide_fullscreen)
+        } else if full_key == "try_mode" || full_key == "bar.try_mode" {
+            cfg.try_mode = parse_bool_loose(raw_val, cfg.try_mode)
+        } else if full_key == "accent_r" || full_key == "glass.accent_r" {
+            cfg.accent_r = parse_u8_clamped(val, cfg.accent_r)
+        } else if full_key == "accent_g" || full_key == "glass.accent_g" {
+            cfg.accent_g = parse_u8_clamped(val, cfg.accent_g)
+        } else if full_key == "accent_b" || full_key == "glass.accent_b" {
+            cfg.accent_b = parse_u8_clamped(val, cfg.accent_b)
+        } else if full_key == "use_wallpaper_accent" || full_key == "glass.use_wallpaper_accent" {
+            cfg.use_wallpaper_accent = parse_bool_loose(raw_val, cfg.use_wallpaper_accent)
+        } else if full_key == "glass_opacity" || full_key == "bar.glass_opacity" || full_key == "glass.opacity" {
+            cfg.glass_opacity = std.num.parse_f64(val) ?? cfg.glass_opacity
+        } else if full_key == "wallpaper_tint_strength" || full_key == "glass.wallpaper_tint_strength" {
+            cfg.wallpaper_tint_strength = std.num.parse_f64(val) ?? cfg.wallpaper_tint_strength
+        } else if full_key == "corner_radius" || full_key == "glass.corner_radius" {
+            cfg.corner_radius = std.num.parse_f64(val) ?? cfg.corner_radius
+        } else if full_key == "border_glow" || full_key == "glass.border_glow" {
+            cfg.border_glow = std.num.parse_f64(val) ?? cfg.border_glow
+        } else if full_key == "monitor_mode" || full_key == "displays.monitor_mode" {
+            if val == "all" {
+                cfg.monitor_mode = .All
+            } else if val == "specific" {
+                cfg.monitor_mode = .Specific
+            } else if val == "primary" {
+                cfg.monitor_mode = .Primary
+            }
+        } else if full_key == "target_monitor" || full_key == "displays.target_monitor" {
+            let m = std.num.parse_u64(val) ?? cfg.target_monitor.to_u64()
+            cfg.target_monitor = m.to_u32()
+        } else if full_key == "bar_margin" || full_key == "bar.margin" || full_key == "edge_margin" || full_key == "displays.edge_margin" {
+            cfg.bar_margin = std.num.parse_f64(val) ?? cfg.bar_margin
+        } else if full_key == "horizontal_offset" || full_key == "displays.horizontal_offset" {
+            cfg.horizontal_offset = std.num.parse_f64(val) ?? cfg.horizontal_offset
+        } else if full_key == "bar_scale" || full_key == "displays.bar_scale" {
+            cfg.bar_scale = std.num.parse_f64(val) ?? cfg.bar_scale
+        } else if full_key == "shard_gap" || full_key == "bar.shard_gap" || full_key == "shard_spacing" || full_key == "displays.shard_spacing" {
+            cfg.shard_gap = std.num.parse_f64(val) ?? cfg.shard_gap
+        } else if full_key == "custom_stiffness" || full_key == "motion.custom_stiffness" {
+            cfg.custom_stiffness = std.num.parse_f64(val) ?? cfg.custom_stiffness
+        } else if full_key == "custom_damping" || full_key == "motion.custom_damping" {
+            cfg.custom_damping = std.num.parse_f64(val) ?? cfg.custom_damping
+        } else if full_key == "hover_lift" || full_key == "motion.hover_lift" {
+            cfg.hover_lift = std.num.parse_f64(val) ?? cfg.hover_lift
+        } else if full_key == "show_dock" || full_key == "show_apps" || full_key == "shards.dock" || full_key == "shards.apps" || full_key == "shards.show_dock" {
+            cfg.show_dock = parse_bool_loose(raw_val, cfg.show_dock)
+        } else if full_key == "show_pill" || full_key == "shards.pill" || full_key == "shards.show_pill" {
+            cfg.show_pill = parse_bool_loose(raw_val, cfg.show_pill)
+        } else if full_key == "show_telemetry" || full_key == "shards.telemetry" || full_key == "shards.show_telemetry" {
+            cfg.show_telemetry = parse_bool_loose(raw_val, cfg.show_telemetry)
+        } else if full_key == "show_ai_limits" || full_key == "show_ai" || full_key == "shards.ai_limits" || full_key == "shards.ai" || full_key == "shards.show_ai_limits" {
+            cfg.show_ai_limits = parse_bool_loose(raw_val, cfg.show_ai_limits)
+        } else if full_key == "show_search_shard" || full_key == "shards.search" || full_key == "shards.show_search_shard" {
+            cfg.show_search_shard = parse_bool_loose(raw_val, cfg.show_search_shard)
+        } else if full_key == "clock_24h" || full_key == "shards.clock_24h" {
+            cfg.clock_24h = parse_bool_loose(raw_val, cfg.clock_24h)
+        } else if full_key == "clock_show_seconds" || full_key == "shards.clock_show_seconds" {
+            cfg.clock_show_seconds = parse_bool_loose(raw_val, cfg.clock_show_seconds)
+        } else if full_key == "show_cpu" || full_key == "telemetry.show_cpu" {
+            cfg.show_cpu = parse_bool_loose(raw_val, cfg.show_cpu)
+        } else if full_key == "show_ram" || full_key == "telemetry.show_ram" {
+            cfg.show_ram = parse_bool_loose(raw_val, cfg.show_ram)
+        } else if full_key == "show_gpu" || full_key == "telemetry.show_gpu" {
+            cfg.show_gpu = parse_bool_loose(raw_val, cfg.show_gpu)
+        } else if full_key == "temp_warn_c" || full_key == "telemetry.temp_warn_c" {
+            cfg.temp_warn_c = std.num.parse_f64(val) ?? cfg.temp_warn_c
+        } else if full_key == "temp_crit_c" || full_key == "telemetry.temp_crit_c" {
+            cfg.temp_crit_c = std.num.parse_f64(val) ?? cfg.temp_crit_c
+        } else if full_key == "launcher_hotkey" || full_key == "launcher.hotkey" {
+            if val == "ctrl_space" || val == "ctrl+space" {
+                cfg.launcher_hotkey = .CtrlSpace
+            } else if val == "win_space" || val == "win+space" {
+                cfg.launcher_hotkey = .WinSpace
+            } else if val == "disabled" || val == "none" || val == "off" {
+                cfg.launcher_hotkey = .Disabled
+            } else if val == "alt_space" || val == "alt+space" {
+                cfg.launcher_hotkey = .AltSpace
+            }
+        } else if full_key == "suppress_hotkey_in_game" || full_key == "launcher.suppress_hotkey_in_game" {
+            cfg.suppress_hotkey_in_game = parse_bool_loose(raw_val, cfg.suppress_hotkey_in_game)
+        } else if full_key == "index_games" || full_key == "launcher.index_games" {
+            cfg.index_games = parse_bool_loose(raw_val, cfg.index_games)
+        } else if full_key == "index_apps" || full_key == "launcher.index_apps" {
+            cfg.index_apps = parse_bool_loose(raw_val, cfg.index_apps)
+        } else if full_key == "index_windows" || full_key == "launcher.index_windows" {
+            cfg.index_windows = parse_bool_loose(raw_val, cfg.index_windows)
+        } else if full_key == "index_commands" || full_key == "launcher.index_commands" {
+            cfg.index_commands = parse_bool_loose(raw_val, cfg.index_commands)
+        } else if full_key == "search_morph_anim" || full_key == "launcher.search_morph_anim" {
+            if val == "center_pop" || val == "1" {
+                cfg.search_morph_anim = 1u8
+            } else if val == "instant" || val == "2" {
+                cfg.search_morph_anim = 2u8
+            } else if val == "morph" || val == "morph_from_icon" || val == "0" {
+                cfg.search_morph_anim = 0u8
+            }
+        } else if full_key == "audio_reactive_pill" || full_key == "shards.audio_reactive_pill" || full_key == "pill.audio_reactive" {
+            cfg.audio_reactive_pill = parse_bool_loose(raw_val, cfg.audio_reactive_pill)
+        } else if full_key == "thermal_pulse_glow" || full_key == "telemetry.thermal_pulse_glow" {
+            cfg.thermal_pulse_glow = parse_bool_loose(raw_val, cfg.thermal_pulse_glow)
+        } else if full_key == "show_network_stats" || full_key == "telemetry.show_network_stats" {
+            cfg.show_network_stats = parse_bool_loose(raw_val, cfg.show_network_stats)
+        } else if full_key == "auto_switch_profiles" || full_key == "profiles.auto_switch_profiles" {
+            cfg.auto_switch_profiles = parse_bool_loose(raw_val, cfg.auto_switch_profiles)
+        } else if full_key == "single_monitor_prtsc" || full_key == "launcher.single_monitor_prtsc" || full_key == "stash.single_monitor_prtsc" {
+            cfg.single_monitor_prtsc = parse_bool_loose(raw_val, cfg.single_monitor_prtsc)
+        } else if full_key == "screenshot_flyin_enabled" || full_key == "launcher.screenshot_flyin_enabled" || full_key == "stash.screenshot_flyin_enabled" {
+            cfg.screenshot_flyin_enabled = parse_bool_loose(raw_val, cfg.screenshot_flyin_enabled)
+        } else if full_key == "edit_mode_snap" || full_key == "edit.snap" || full_key == "profiles.edit_mode_snap" {
+            cfg.edit_mode_snap = parse_bool_loose(raw_val, cfg.edit_mode_snap)
+        } else if full_key == "edit_mode_snap_px" || full_key == "edit.snap_px" || full_key == "profiles.edit_mode_snap_px" {
+            cfg.edit_mode_snap_px = std.num.parse_f64(val) ?? cfg.edit_mode_snap_px
+        } else if full_key == "ai_source" || full_key == "ai.source" {
+            if val == "off" || val == "none" {
+                cfg.ai_source = .Off
+            } else if val == "https" || val == "http" || val == "url" {
+                cfg.ai_source = .Https
+            } else if val == "local" || val == "file" || val == "local_file" {
+                cfg.ai_source = .LocalFile
+            }
+        } else if full_key == "ai_endpoint" || full_key == "ai.endpoint" {
+            cfg.ai_endpoint = val
+        }
+    }
+
+    cfg.validate()
+    cfg
+}
+
+priv fn fmt_bool(b: bool) -> str {
+    if b { "true" } else { "false" }
+}
+
+priv fn fmt_position(p: BarPosition) -> str {
+    match p {
+        .Bottom => "bottom",
+        .Top => "top",
+    }
+}
+
+priv fn fmt_theme(t: bloodshard_core.shapes.ThemeMode) -> str {
+    match t {
+        .Dark => "dark",
+        .Light => "light",
+    }
+}
+
+priv fn fmt_motion(m: bloodshard_core.motion.MotionPreset) -> str {
+    match m {
+        .Snappy => "snappy",
+        .Smooth => "smooth",
+        .Calm => "calm",
+    }
+}
+
+priv fn fmt_monitor_mode(m: MonitorMode) -> str {
+    match m {
+        .Primary => "primary",
+        .Specific => "specific",
+        .All => "all",
+    }
+}
+
+priv fn fmt_hotkey(h: LauncherHotkey) -> str {
+    match h {
+        .AltSpace => "alt_space",
+        .CtrlSpace => "ctrl_space",
+        .WinSpace => "win_space",
+        .Disabled => "disabled",
+    }
+}
+
+priv fn fmt_ai_source(s: AiLimitsSource) -> str {
+    match s {
+        .Off => "off",
+        .LocalFile => "local_file",
+        .Https => "https",
+    }
+}
+
+/// Formats a decimal float with 2 fractional digits (e.g. 0.78 or 10.00).
+priv fn fmt_f64_2dp(v: f64) -> str {
+    let neg = v < 0.0
+    let av = if neg { -v } else { v }
+    let scaled = (av * 100.0 + 0.5).to_u64()
+    let whole = scaled / 100u64
+    let frac = scaled % 100u64
+    let sign = if neg { "-" } else { "" }
+    let pad = if frac < 10u64 { "0" } else { "" }
+    "$sign$whole.$pad$frac"
+}
+
+/// Serializes Config to clean, human-readable v0.03 TOML.
+pub fn Config.to_toml(c: Config) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("# BloodShard v0.03 Configuration\n\n")
+    b.push_str("[bar]\n")
+    b.push_str("position = \"${fmt_position(c.position)}\"\n")
+    b.push_str("theme = \"${fmt_theme(c.theme)}\"\n")
+    b.push_str("motion = \"${fmt_motion(c.motion)}\"\n")
+    b.push_str("reduced_motion = ${fmt_bool(c.reduced_motion)}\n")
+    b.push_str("auto_hide_fullscreen = ${fmt_bool(c.auto_hide_fullscreen)}\n")
+    b.push_str("try_mode = ${fmt_bool(c.try_mode)}\n")
+    b.push_str("margin = ${fmt_f64_2dp(c.bar_margin)}\n")
+    b.push_str("shard_gap = ${fmt_f64_2dp(c.shard_gap)}\n")
+    b.push_str("glass_opacity = ${fmt_f64_2dp(c.glass_opacity)}\n\n")
+
+    b.push_str("[glass]\n")
+    b.push_str("accent_r = ${c.accent_r}\n")
+    b.push_str("accent_g = ${c.accent_g}\n")
+    b.push_str("accent_b = ${c.accent_b}\n")
+    b.push_str("use_wallpaper_accent = ${fmt_bool(c.use_wallpaper_accent)}\n")
+    b.push_str("opacity = ${fmt_f64_2dp(c.glass_opacity)}\n")
+    b.push_str("wallpaper_tint_strength = ${fmt_f64_2dp(c.wallpaper_tint_strength)}\n")
+    b.push_str("corner_radius = ${fmt_f64_2dp(c.corner_radius)}\n")
+    b.push_str("border_glow = ${fmt_f64_2dp(c.border_glow)}\n\n")
+
+    b.push_str("[displays]\n")
+    b.push_str("monitor_mode = \"${fmt_monitor_mode(c.monitor_mode)}\"\n")
+    b.push_str("target_monitor = ${c.target_monitor}\n")
+    b.push_str("edge_margin = ${fmt_f64_2dp(c.bar_margin)}\n")
+    b.push_str("horizontal_offset = ${fmt_f64_2dp(c.horizontal_offset)}\n")
+    b.push_str("bar_scale = ${fmt_f64_2dp(c.bar_scale)}\n")
+    b.push_str("shard_spacing = ${fmt_f64_2dp(c.shard_gap)}\n\n")
+
+    b.push_str("[motion]\n")
+    b.push_str("preset = \"${fmt_motion(c.motion)}\"\n")
+    b.push_str("custom_stiffness = ${fmt_f64_2dp(c.custom_stiffness)}\n")
+    b.push_str("custom_damping = ${fmt_f64_2dp(c.custom_damping)}\n")
+    b.push_str("hover_lift = ${fmt_f64_2dp(c.hover_lift)}\n\n")
+
+    b.push_str("[shards]\n")
+    b.push_str("search = ${fmt_bool(c.show_search_shard)}\n")
+    b.push_str("dock = ${fmt_bool(c.show_dock)}\n")
+    b.push_str("pill = ${fmt_bool(c.show_pill)}\n")
+    b.push_str("telemetry = ${fmt_bool(c.show_telemetry)}\n")
+    b.push_str("ai_limits = ${fmt_bool(c.show_ai_limits)}\n")
+    b.push_str("clock_24h = ${fmt_bool(c.clock_24h)}\n")
+    b.push_str("clock_show_seconds = ${fmt_bool(c.clock_show_seconds)}\n\n")
+
+    b.push_str("[telemetry]\n")
+    b.push_str("show_cpu = ${fmt_bool(c.show_cpu)}\n")
+    b.push_str("show_ram = ${fmt_bool(c.show_ram)}\n")
+    b.push_str("show_gpu = ${fmt_bool(c.show_gpu)}\n")
+    b.push_str("temp_warn_c = ${fmt_f64_2dp(c.temp_warn_c)}\n")
+    b.push_str("temp_crit_c = ${fmt_f64_2dp(c.temp_crit_c)}\n\n")
+
+    b.push_str("[launcher]\n")
+    b.push_str("hotkey = \"${fmt_hotkey(c.launcher_hotkey)}\"\n")
+    b.push_str("suppress_hotkey_in_game = ${fmt_bool(c.suppress_hotkey_in_game)}\n")
+    b.push_str("auto_hide_in_fullscreen_game = ${fmt_bool(c.auto_hide_fullscreen)}\n")
+    b.push_str("index_games = ${fmt_bool(c.index_games)}\n")
+    b.push_str("index_apps = ${fmt_bool(c.index_apps)}\n")
+    b.push_str("index_windows = ${fmt_bool(c.index_windows)}\n")
+    b.push_str("index_commands = ${fmt_bool(c.index_commands)}\n")
+    let morph_str = match c.search_morph_anim {
+        1u8 => "center_pop",
+        2u8 => "instant",
+        _ => "morph",
+    }
+    b.push_str("search_morph_anim = \"$morph_str\"\n")
+    b.push_str("screenshot_flyin_enabled = ${fmt_bool(c.screenshot_flyin_enabled)}\n")
+    b.push_str("single_monitor_prtsc = ${fmt_bool(c.single_monitor_prtsc)}\n\n")
+
+    b.push_str("[profiles]\n")
+    b.push_str("auto_switch_profiles = ${fmt_bool(c.auto_switch_profiles)}\n")
+    b.push_str("edit_mode_snap = ${fmt_bool(c.edit_mode_snap)}\n")
+    b.push_str("edit_mode_snap_px = ${fmt_f64_2dp(c.edit_mode_snap_px)}\n\n")
+
+    b.push_str("[pill]\n")
+    b.push_str("audio_reactive = ${fmt_bool(c.audio_reactive_pill)}\n\n")
+
+    b.push_str("[telemetry_v3]\n")
+    b.push_str("thermal_pulse_glow = ${fmt_bool(c.thermal_pulse_glow)}\n")
+    b.push_str("show_network_stats = ${fmt_bool(c.show_network_stats)}\n\n")
+
+    b.push_str("[ai]\n")
+    b.push_str("source = \"${fmt_ai_source(c.ai_source)}\"\n")
+    b.push_str("endpoint = \"${c.ai_endpoint}\"\n")
+    b.to_str() ?? ""
+}

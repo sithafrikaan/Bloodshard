@@ -1,0 +1,28 @@
+# Rust build artifacts
+/bloodshard_win/target/
+**/target/
+
+# Blood compiler build outputs & intermediate artifacts
+/bloodshard_core/build/
+*.dll
+*.exe
+*.pdb
+*.lib
+*.exp
+*.obj
+*.o
+
+# Staged release binaries (publish these via GitHub Releases instead of git commits!)
+/dist/
+
+# Local reference/inspiration screenshots (do not publish third-party assets)
+*smooth example*
+*.tmp
+*.log
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

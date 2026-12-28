@@ -1,0 +1,428 @@
+namespace bloodshard_core.shapes
+
+/// RGBA color in 8-bit sRGB channels.
+@derive(Copy, Eq, Show)
+pub struct Color {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+/// Visual theme polarity.
+@derive(Copy, Eq, Show)
+pub enum ThemeMode {
+    Dark,
+    Light,
+}
+
+/// Hardware thermal severity tier for telemetry highlights.
+@derive(Copy, Eq, Show)
+pub enum ThermalLevel {
+    Cool,
+    Warm,
+    Hot,
+    Critical,
+}
+
+/// Adaptive frosted-glass color palette derived from wallpaper RGB + theme.
+@derive(Copy, Eq, Show)
+pub struct GlassPalette {
+    pub surface: Color
+    pub surface_elevated: Color
+    pub surface_hover: Color
+    pub border: Color
+    pub border_highlight: Color
+    pub shadow: Color
+    pub text_primary: Color
+    pub text_secondary: Color
+    pub accent: Color
+    pub accent_glow: Color
+    pub pill_surface: Color
+    pub divider: Color
+    pub ai_ring_track: Color
+    pub ai_ring_fill: Color
+}
+
+priv fn clamp_f64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+priv fn round_u8(v: f64) -> u8 {
+    let clamped = clamp_f64(v, 0.0, 255.0)
+    (clamped + 0.5).to_u8()
+}
+
+pub fn Color.rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color { r, g, b, a }
+}
+
+pub fn Color.rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r, g, b, a: 255u8 }
+}
+
+pub fn Color.with_alpha(c: Color, a: u8) -> Color {
+    Color { a, ..c }
+}
+
+/// Packs color as 0xAARRGGBB (common Win32 / Direct2D / GDI+ layout).
+pub fn Color.to_argb_u32(c: Color) -> u32 {
+    let a = c.a.to_u32()
+    let r = c.r.to_u32()
+    let g = c.g.to_u32()
+    let b = c.b.to_u32()
+    (a * 16777216u32) + (r * 65536u32) + (g * 256u32) + b
+}
+
+/// Packs color as 0xRRGGBBAA.
+pub fn Color.to_rgba_u32(c: Color) -> u32 {
+    let r = c.r.to_u32()
+    let g = c.g.to_u32()
+    let b = c.b.to_u32()
+    let a = c.a.to_u32()
+    (r * 16777216u32) + (g * 65536u32) + (b * 256u32) + a
+}
+
+/// Unpacks 0xRRGGBBAA into a Color.
+pub fn Color.from_rgba_u32(v: u32) -> Color {
+    let r = ((v / 16777216u32) % 256u32).to_u8()
+    let g = ((v / 65536u32) % 256u32).to_u8()
+    let b = ((v / 256u32) % 256u32).to_u8()
+    let a = (v % 256u32).to_u8()
+    Color { r, g, b, a }
+}
+
+/// Linear channel blend between `a` (t=0) and `b` (t=1).
+pub fn Color.blend(a: Color, b: Color, t: f64) -> Color {
+    let k = clamp_f64(t, 0.0, 1.0)
+    let inv = 1.0 - k
+    Color {
+        r: round_u8(a.r.to_f64() * inv + b.r.to_f64() * k),
+        g: round_u8(a.g.to_f64() * inv + b.g.to_f64() * k),
+        b: round_u8(a.b.to_f64() * inv + b.b.to_f64() * k),
+        a: round_u8(a.a.to_f64() * inv + b.a.to_f64() * k),
+    }
+}
+
+/// Approximate perceived luminance in [0.0, 1.0].
+pub fn Color.luminance(c: Color) -> f64 {
+    (0.2126 * c.r.to_f64() + 0.7152 * c.g.to_f64() + 0.0722 * c.b.to_f64()) / 255.0
+}
+
+pub fn ThemeMode.to_u8(t: ThemeMode) -> u8 {
+    match t {
+        .Dark => 0u8,
+        .Light => 1u8,
+    }
+}
+
+pub fn ThemeMode.from_u8(code: u8) -> ThemeMode {
+    match code {
+        1u8 => .Light,
+        _ => .Dark,
+    }
+}
+
+pub fn ThemeMode.toggle(t: ThemeMode) -> ThemeMode {
+    match t {
+        .Dark => .Light,
+        .Light => .Dark,
+    }
+}
+
+pub fn ThermalLevel.to_u8(level: ThermalLevel) -> u8 {
+    match level {
+        .Cool => 0u8,
+        .Warm => 1u8,
+        .Hot => 2u8,
+        .Critical => 3u8,
+    }
+}
+
+/// Blood-crimson signature accent color for each theme.
+pub fn blood_accent(theme: ThemeMode) -> Color {
+    match theme {
+        .Dark => Color.rgb(255u8, 46u8, 85u8),   // #FF2E55
+        .Light => Color.rgb(225u8, 29u8, 72u8),  // #E11D48
+    }
+}
+
+/// Parameters controlling adaptive frosted-glass palette generation (v0.02 Studio).
+@derive(Copy, Show)
+pub struct PaletteOptions {
+    pub wall_r: u8
+    pub wall_g: u8
+    pub wall_b: u8
+    pub theme: ThemeMode
+    pub glass_opacity: f64
+    pub wallpaper_tint_strength: f64
+    pub border_glow: f64
+    pub accent_r: u8
+    pub accent_g: u8
+    pub accent_b: u8
+    pub use_wallpaper_accent: bool
+}
+
+/// Derives a crisp, high-contrast accent from wallpaper RGB when `use_wallpaper_accent` is enabled.
+priv fn derive_wallpaper_accent(wall: Color, theme: ThemeMode) -> Color {
+    let r = wall.r.to_f64()
+    let g = wall.g.to_f64()
+    let b = wall.b.to_f64()
+    let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+    let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+    let sat = if max_c > 1.0 { (max_c - min_c) / max_c } else { 0.0 }
+    // Near-monochrome wallpapers fall back cleanly to Blood-crimson.
+    if sat < 0.14 {
+        return blood_accent(theme)
+    }
+    // Boost chroma and normalize brightness for readability on Dark vs Light glass.
+    let target_max = match theme {
+        .Dark => 248.0,
+        .Light => 210.0,
+    }
+    let scale = if max_c > 1.0 { target_max / max_c } else { 1.0 }
+    let nr = clamp_f64(r * scale, 24.0, 255.0)
+    let ng = clamp_f64(g * scale, 24.0, 255.0)
+    let nb = clamp_f64(b * scale, 24.0, 255.0)
+    Color.rgb(round_u8(nr), round_u8(ng), round_u8(nb))
+}
+
+/// Computes an adaptive frosted-glass palette using full v0.02 Studio options.
+pub fn palette_from_options(opts: PaletteOptions) -> GlassPalette {
+    let wall = Color.rgb(opts.wall_r, opts.wall_g, opts.wall_b)
+    let lum = wall.luminance()
+    let opacity = clamp_f64(opts.glass_opacity, 0.35, 0.98)
+    let tint_s = clamp_f64(opts.wallpaper_tint_strength, 0.0, 1.0)
+    let glow = clamp_f64(opts.border_glow, 0.0, 1.0)
+    let accent = if opts.use_wallpaper_accent {
+        derive_wallpaper_accent(wall, opts.theme)
+    } else {
+        Color.rgb(opts.accent_r, opts.accent_g, opts.accent_b)
+    }
+
+    match opts.theme {
+        .Dark => {
+            let max_w = if lum > 0.65 { 0.32 } else { 0.48 }
+            let tint_weight = tint_s * max_w
+            let base = Color.rgb(16u8, 17u8, 23u8)
+            let surface_rgb = base.blend(wall, tint_weight)
+            let elev_base = Color.rgb(26u8, 28u8, 38u8)
+            let elev_rgb = elev_base.blend(wall, tint_weight * 0.85)
+            let pill_base = Color.rgb(12u8, 13u8, 19u8)
+            let pill_rgb = pill_base.blend(wall, tint_weight * 0.75)
+
+            let surf_alpha = round_u8(255.0 * opacity)
+            let elev_alpha = round_u8(255.0 * clamp_f64(opacity + 0.08, 0.45, 0.98))
+            let pill_alpha = round_u8(255.0 * clamp_f64(opacity + 0.05, 0.45, 0.98))
+
+            let spec = Color.rgb(255u8, 255u8, 255u8).blend(wall, 0.22 * tint_s)
+            let border_a = round_u8(24.0 + glow * 64.0)
+            let hi_a = round_u8(54.0 + glow * 116.0)
+
+            GlassPalette {
+                surface: surface_rgb.with_alpha(surf_alpha),
+                surface_elevated: elev_rgb.with_alpha(elev_alpha),
+                surface_hover: Color.rgba(255u8, 255u8, 255u8, 28u8),
+                border: spec.with_alpha(border_a),
+                border_highlight: spec.with_alpha(hi_a),
+                shadow: Color.rgba(0u8, 0u8, 0u8, 136u8),
+                text_primary: Color.rgba(248u8, 250u8, 252u8, 245u8),
+                text_secondary: Color.rgba(168u8, 178u8, 196u8, 220u8),
+                accent,
+                accent_glow: accent.with_alpha(round_u8(48.0 + glow * 64.0)),
+                pill_surface: pill_rgb.with_alpha(pill_alpha),
+                divider: Color.rgba(255u8, 255u8, 255u8, 28u8),
+                ai_ring_track: Color.rgba(255u8, 255u8, 255u8, 38u8),
+                ai_ring_fill: accent,
+            }
+        },
+        .Light => {
+            let max_w = if lum < 0.35 { 0.28 } else { 0.42 }
+            let tint_weight = tint_s * max_w
+            let base = Color.rgb(242u8, 245u8, 250u8)
+            let surface_rgb = base.blend(wall, tint_weight)
+            let elev_base = Color.rgb(250u8, 251u8, 254u8)
+            let elev_rgb = elev_base.blend(wall, tint_weight * 0.70)
+            let pill_base = Color.rgb(236u8, 240u8, 247u8)
+            let pill_rgb = pill_base.blend(wall, tint_weight * 0.80)
+
+            let surf_alpha = round_u8(255.0 * clamp_f64(opacity + 0.04, 0.45, 0.98))
+            let elev_alpha = round_u8(255.0 * clamp_f64(opacity + 0.10, 0.55, 0.98))
+            let pill_alpha = round_u8(255.0 * clamp_f64(opacity + 0.06, 0.50, 0.98))
+
+            let border_a = round_u8(22.0 + glow * 44.0)
+            let hi_a = round_u8(140.0 + glow * 95.0)
+
+            GlassPalette {
+                surface: surface_rgb.with_alpha(surf_alpha),
+                surface_elevated: elev_rgb.with_alpha(elev_alpha),
+                surface_hover: Color.rgba(15u8, 23u8, 42u8, 20u8),
+                border: Color.rgba(15u8, 23u8, 42u8, border_a),
+                border_highlight: Color.rgba(255u8, 255u8, 255u8, hi_a),
+                shadow: Color.rgba(15u8, 23u8, 42u8, 56u8),
+                text_primary: Color.rgba(15u8, 23u8, 42u8, 245u8),
+                text_secondary: Color.rgba(71u8, 85u8, 105u8, 225u8),
+                accent,
+                accent_glow: accent.with_alpha(round_u8(36.0 + glow * 48.0)),
+                pill_surface: pill_rgb.with_alpha(pill_alpha),
+                divider: Color.rgba(15u8, 23u8, 42u8, 26u8),
+                ai_ring_track: Color.rgba(15u8, 23u8, 42u8, 32u8),
+                ai_ring_fill: accent,
+            }
+        },
+    }
+}
+
+/// Computes an adaptive frosted-glass palette from wallpaper RGB and theme.
+/// `glass_opacity` controls the alpha multiplier in [0.35, 0.98].
+pub fn palette_from_wallpaper(
+    wall_r: u8,
+    wall_g: u8,
+    wall_b: u8,
+    theme: ThemeMode,
+    glass_opacity: f64,
+) -> GlassPalette {
+    let def_acc = blood_accent(theme)
+    palette_from_options(PaletteOptions {
+        wall_r,
+        wall_g,
+        wall_b,
+        theme,
+        glass_opacity,
+        wallpaper_tint_strength: 0.45,
+        border_glow: 0.45,
+        accent_r: def_acc.r,
+        accent_g: def_acc.g,
+        accent_b: def_acc.b,
+        use_wallpaper_accent: false,
+    })
+}
+
+/// Classifies GPU/CPU temperature (Celsius) using custom warn/crit thresholds.
+pub fn thermal_level_custom(temp_c: f64, warn_c: f64, crit_c: f64) -> ThermalLevel {
+    let w = clamp_f64(warn_c, 40.0, 105.0)
+    let c = clamp_f64(crit_c, w + 4.0, 115.0)
+    let hot_t = w + (c - w) * 0.55
+    if temp_c >= c {
+        .Critical
+    } else if temp_c >= hot_t {
+        .Hot
+    } else if temp_c >= w {
+        .Warm
+    } else {
+        .Cool
+    }
+}
+
+/// Classifies GPU/CPU temperature (Celsius) into a thermal severity tier (default thresholds).
+pub fn thermal_level(temp_c: f64) -> ThermalLevel {
+    if temp_c >= 88.0 {
+        .Critical
+    } else if temp_c >= 78.0 {
+        .Hot
+    } else if temp_c >= 65.0 {
+        .Warm
+    } else {
+        .Cool
+    }
+}
+
+/// Smoothly maps temperature (Celsius) using custom warn/crit thresholds.
+pub fn thermal_color_custom(temp_c: f64, warn_c: f64, crit_c: f64, theme: ThemeMode) -> Color {
+    let w = clamp_f64(warn_c, 40.0, 105.0)
+    let c = clamp_f64(crit_c, w + 4.0, 115.0)
+    let cool_end = w - 12.0
+    let hot_pt = w + (c - w) * 0.55
+
+    let cool = match theme {
+        .Dark => Color.rgb(52u8, 211u8, 153u8),
+        .Light => Color.rgb(5u8, 150u8, 105u8),
+    }
+    let warm = match theme {
+        .Dark => Color.rgb(251u8, 191u8, 36u8),
+        .Light => Color.rgb(217u8, 119u8, 6u8),
+    }
+    let hot = match theme {
+        .Dark => Color.rgb(251u8, 113u8, 133u8),
+        .Light => Color.rgb(234u8, 88u8, 12u8),
+    }
+    let crit = blood_accent(theme)
+
+    if temp_c <= cool_end {
+        cool
+    } else if temp_c < w {
+        let t = (temp_c - cool_end) / (w - cool_end)
+        cool.blend(warm, t)
+    } else if temp_c < hot_pt {
+        let t = (temp_c - w) / (hot_pt - w)
+        warm.blend(hot, t)
+    } else if temp_c < c {
+        let t = (temp_c - hot_pt) / (c - hot_pt)
+        hot.blend(crit, t)
+    } else {
+        crit
+    }
+}
+
+/// Smoothly maps temperature (Celsius) across Cool -> Amber -> Hot -> Blood-Crimson.
+pub fn thermal_color(temp_c: f64, theme: ThemeMode) -> Color {
+    let cool = match theme {
+        .Dark => Color.rgb(52u8, 211u8, 153u8),   // #34D399 emerald
+        .Light => Color.rgb(5u8, 150u8, 105u8),   // #059669 deep emerald
+    }
+    let warm = match theme {
+        .Dark => Color.rgb(251u8, 191u8, 36u8),   // #FBBF24 amber
+        .Light => Color.rgb(217u8, 119u8, 6u8),   // #D97706 deep amber
+    }
+    let hot = match theme {
+        .Dark => Color.rgb(251u8, 113u8, 133u8),  // #FB7185 coral-red
+        .Light => Color.rgb(234u8, 88u8, 12u8),   // #EA580C burnt orange
+    }
+    let crit = blood_accent(theme)
+
+    if temp_c <= 55.0 {
+        cool
+    } else if temp_c < 72.0 {
+        let t = (temp_c - 55.0) / 17.0
+        cool.blend(warm, t)
+    } else if temp_c < 84.0 {
+        let t = (temp_c - 72.0) / 12.0
+        warm.blend(hot, t)
+    } else if temp_c < 94.0 {
+        let t = (temp_c - 84.0) / 10.0
+        hot.blend(crit, t)
+    } else {
+        crit
+    }
+}
+
+/// Maps AI quota usage [0.0, 1.0] to a crisp ring stroke color.
+/// Healthy usage uses cool sky/teal, high usage turns amber, near-limit turns Blood-crimson.
+pub fn ai_usage_color(usage: f64, theme: ThemeMode) -> Color {
+    let u = clamp_f64(usage, 0.0, 1.0)
+    let healthy = match theme {
+        .Dark => Color.rgb(56u8, 189u8, 248u8),   // #38BDF8 sky
+        .Light => Color.rgb(2u8, 132u8, 199u8),   // #0284C7 deep sky
+    }
+    let warn = match theme {
+        .Dark => Color.rgb(251u8, 191u8, 36u8),   // #FBBF24 amber
+        .Light => Color.rgb(217u8, 119u8, 6u8),   // #D97706 amber
+    }
+    let crit = blood_accent(theme)
+
+    if u < 0.65 {
+        healthy
+    } else if u < 0.85 {
+        let t = (u - 0.65) / 0.20
+        healthy.blend(warn, t)
+    } else {
+        let t = (u - 0.85) / 0.15
+        warn.blend(crit, t)
+    }
+}
