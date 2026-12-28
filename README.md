@@ -1,7 +1,11 @@
 # BloodShard
 
-> **A gamer-first floating glass desktop shell for Windows 11 — built with a Blood core (`bloodshard_core.dll`) and a thin native Rust compositor host (`bloodshard.exe` + `< 1 MB` `bloodshard_watchdog.exe`).**
+> **A gamer-first floating glass desktop shell for Windows 11 — built with a [Blood](https://blood-lang.org/) core (`bloodshard_core.dll`) and a thin native Rust compositor host (`bloodshard.exe` + `152 KB` `bloodshard_watchdog.exe`).**
 > Zero Electron. Zero DLL injection. Crash-safe taskbar replacement with automatic watchdog recovery.
+
+![BloodShard Floating Obsidian Glass Bar](showcase/assets/shot_hero_bar.jpg)
+
+> **Inspired by [fursonek/smooth](https://github.com/fursonek/smooth)** — built clean-room from scratch to explore the [Blood](https://blood-lang.org/) programming language and push Windows 11 desktop glass in a gamer-first, multi-monitor direction. See [showcase/index.html](showcase/index.html) and [showcase/BloodShard_Sizzle_Reel.mp4](showcase/BloodShard_Sizzle_Reel.mp4) for the interactive playground and 60fps product demo.
 
 ## Architecture (v0.08)
 
@@ -12,7 +16,7 @@
   - **Dedicated System Tray Pill & Compact Frosted Overflow Popup:** Zero-injection `WS_EX_TOPMOST` `Shell_TrayWnd` `WM_COPYDATA` proxy (`SendNotifyMessageW(TaskbarCreated)` + `ChangeWindowMessageFilterEx(WM_COPYDATA, MSGFLT_ALLOW)`) + `NotifyIconSettings` companion surfaces Steam, Discord, Telegram, Stream Deck, Logitech G HUB, Google Drive, Gemini, iFi, NVIDIA, Windows Security, and more with **real native right-click context menus** (`WM_RBUTTONUP`), crisp vector Direct2D overflow icons (`Chevron` / `Dots` / `Grid` / `Minimal`), a tighter compact overflow grid, and a **scrollable Customize Tray** (`WM_MOUSEWHEEL` + scrollbar + `▲ / ▼`) so every tray app can be set to **Pill / Popup / Hide**.
   - **App Dock Hover Live Window Previews & Multi-Window Picker (`preview_ui.rs`):** Hovering any running App Dock icon smoothly opens a 26 px Gaussian frosted-glass preview strip directly above the icon with **hardware-composited live Windows DWM thumbnails** (`DwmRegisterThumbnail`, 0% CPU!) for **every open window** of that app (e.g. multiple File Explorer or Firefox windows), subtle multi-window indicator ticks on the dock, click-to-focus/restore, and inline `×` close buttons.
   - **Skinned BloodShard Frosted-Glass Context Menu (`context_menu.rs`):** Replaces the legacy Win32 `TrackPopupMenu` with a native 26 px Gaussian-blurred right-click menu matching BloodShard's theme, accent, UI font, and button style.
-  - **Per-Monitor 4-Edge Placement (`Bottom` | `Top` | `Left` | `Right`):** Every connected display can independently anchor its floating glass bar to the **Bottom**, **Top**, **Left**, or **Right** edge (persisted per monitor under `[monitor_edges]` in `config.toml`), with full vertical glass rails on `Left`/`Right` edges and automatic inward popover/preview/context-menu anchoring.
+  - **Per-Monitor 4-Edge Placement (`Bottom` | `Top` | `Left` | `Right`) & Smart Game Auto-Hide:** Every connected display can independently anchor its floating glass bar to the **Bottom**, **Top**, **Left**, or **Right** edge (persisted per monitor under `[monitor_edges]` in `config.toml`), with full vertical glass rails on `Left`/`Right` edges and automatic inward popover/preview/context-menu anchoring. Fullscreen game auto-hide hides **only** on the monitor running your game (`hide_only_game_monitor = true`), keeping BloodShard live with GPU temps, clock, audio, and apps on your side panel.
   - **One-Click "Fit Clear of Bar" Window Bumper (`apps.rs`):** Both the Central Pill Home Panel header (`Fit Clear` for the active window) and every running app's right-click App Dock menu (`Fit Clear of Bar`) cleanly resize/bump windows overlapping BloodShard's bar edge (such as Discord tiled on the bottom of a portrait side monitor) clear of the bar with zero taskbar reservation needed.
   - **Streamlined 6-Tab Customization Studio (`studio_ui.rs`):** Eliminated duplicate global shard toggles in favor of six crystal-clear tabs: **Appearance** (glass theme, accent, UI font, button style, blur & reactive glows), **Displays & Bars** (taskbar/monitor mode + unified selected-display pill toggles & `Bottom | Top | Left | Right` edge picker), **Motion**, **Widgets** (Central Pill clock & Day/Date, Tray overflow icon, Rig Telemetry & thermal thresholds, AI Limits), **Search & Capture** (hotkey, Win-key override, stash folder picker, indexing), and **Profiles & Edit**.
   - **Solo `Win`-Key BloodShard Search (`Alt+Space` / `Win` tap):** Zero-injection low-level keyboard hook uses the unassigned `0xE8` Start-Menu mask key (zero accidental screenshots or `F24` hotkey triggers!) to open BloodShard Search on a solo `Win` tap while leaving all `Win+<key>` shortcuts 100% untouched.
@@ -61,3 +65,12 @@ Build `bloodshard_core.dll`, `bloodshard.exe`, and `bloodshard_watchdog.exe`, ru
 .\dist\bloodshard.exe --open-edit-mode
 .\dist\bloodshard.exe --version
 ```
+
+## Inspiration & Credits
+
+- **[Smooth (`fursonek/smooth`)](https://github.com/fursonek/smooth):** BloodShard was directly inspired by Smooth's gorgeous floating glass bar, dynamic pill, and `--try` preview ergonomics. BloodShard is an independent clean-room implementation written from scratch with a Blood core and a gamer-focused feature set — huge shout-out to the Smooth project for sparking the idea!
+- **[Blood Programming Language](https://blood-lang.org/):** Powers `bloodshard_core.dll` (spring physics, non-reflow shard layouts, fuzzy search, glass palette math, and Edit Mode snapping).
+
+## License
+
+Released under the [MIT License](LICENSE). Feel free to fork, remix, and build your own take!

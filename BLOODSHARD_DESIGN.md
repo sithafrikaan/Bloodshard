@@ -245,7 +245,7 @@ Every major refinement in BloodShard came directly from real-world usage on `JH-
   - *Solution:* Encoded every captured snip to `%LOCALAPPDATA%\BloodShard\stash\snip_*.png` via WIC (auto-pruned to 25); drag `>= 5 px` triggers native Windows OLE `DoDragDrop` (`CF_HDROP`), short click `< 5 px` copies to clipboard with a `"Copied to clipboard!"` flash, and opening the file requires clicking the explicit `Open` micro-button.
 - **BloodShard sat on top of the Windows taskbar instead of replacing it at the monitor bottom:**
   - *Solution:* Made full Windows taskbar replacement the default (`TaskbarGuard` hides `Shell_TrayWnd` + all `Shell_SecondaryTrayWnd`, anchors bottom bar to `rc_monitor.bottom` while keeping horizontal bounds inside `rc_work`), backed by the 119 KB `bloodshard_watchdog.exe` (35 ms hard-kill recovery) + `--restore` + `scripts/restore-taskbar.ps1` + opt-in `--try`.
-### After `v0.04` (Smooth Competitor Screenshots, Full-Height Apps & Search Morph Verification)
+### After `v0.04` (Smooth Reference Inspiration, Full-Height Apps & Search Morph Verification)
 - **Maximized apps (Firefox, etc.) still stopped 48 px above the bottom edge where the hidden taskbar used to sit:**
   - *Solution:* Added `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)` alongside `ShowWindow(SW_HIDE)` inside `TaskbarGuard` (with original `saved_abm_state` persisted to `taskbar_state.json` and restored by `TaskbarGuard`, `bloodshard_watchdog.exe`, and `scripts/restore-taskbar.ps1`). Verified live on both monitors expanding from `2560×1392` / `1440×2512` to true full-height `2560×1440` / `1440×2560` and snapping cleanly back after hard-kill.
 - **Glass surfaces lacked true real-time Gaussian blur behind shards/overlays compared to Smooth:**
