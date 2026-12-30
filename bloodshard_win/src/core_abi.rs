@@ -5,7 +5,22 @@ use std::ffi::CStr;
 use std::os::raw::c_char;
 use std::path::{Path, PathBuf};
 
-pub const BS_ABI_VERSION: u32 = 3;
+pub const BS_ABI_VERSION: u32 = 4;
+
+pub const BS_SPLIT_NONE: u32 = 0;
+pub const BS_SPLIT_VERT_50_50: u32 = 1;
+pub const BS_SPLIT_VERT_70_30: u32 = 2;
+pub const BS_SPLIT_VERT_3_COL: u32 = 3;
+pub const BS_SPLIT_ULTRAWIDE_25_50_25: u32 = 4;
+pub const BS_SPLIT_HORIZ_TOP_BOTTOM: u32 = 5;
+pub const BS_SPLIT_QUAD_2X2: u32 = 6;
+
+pub const BS_WP_FIT_FILL: u32 = 0;
+pub const BS_WP_FIT_FIT: u32 = 1;
+pub const BS_WP_FIT_STRETCH: u32 = 2;
+pub const BS_WP_FIT_CENTER: u32 = 3;
+pub const BS_WP_FIT_TILE: u32 = 4;
+pub const BS_WP_FIT_SPAN: u32 = 5;
 
 pub const BS_BAR_BOTTOM: u32 = 0;
 pub const BS_BAR_TOP: u32 = 1;
@@ -60,7 +75,8 @@ pub const BS_STUDIO_TAB_MOTION: u32 = 2;
 pub const BS_STUDIO_TAB_SHARDS: u32 = 3;
 pub const BS_STUDIO_TAB_LAUNCHER: u32 = 4;
 pub const BS_STUDIO_TAB_PROFILES: u32 = 5;
-pub const BS_STUDIO_TAB_COUNT: u32 = 6;
+pub const BS_STUDIO_TAB_WALLPAPERS: u32 = 6;
+pub const BS_STUDIO_TAB_COUNT: u32 = 7;
 
 pub const BS_GUIDE_VERTICAL: u8 = 0;
 pub const BS_GUIDE_HORIZONTAL: u8 = 1;
@@ -125,6 +141,25 @@ pub struct BsRect {
     pub w: f32,
     pub h: f32,
     pub radius: f32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BsPixelRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BsWindowSnapOut {
+    pub rect: BsPixelRect,
+    pub snapped_x: u8,
+    pub snapped_y: u8,
+    pub _pad0: u8,
+    pub _pad1: u8,
 }
 
 #[repr(C)]
@@ -728,6 +763,51 @@ struct CoreFns {
     bs_pill_clear_event: unsafe extern "C" fn(BsHandle) -> i32,
     bs_pill_get_event_state: unsafe extern "C" fn(BsHandle, *mut BsPillEventState) -> i32,
 
+    bs_display_zone_count: unsafe extern "C" fn(u32) -> u32,
+    bs_display_get_zone:
+        unsafe extern "C" fn(*const BsPixelRect, u32, i32, u32, i32, u32, *mut BsPixelRect) -> i32,
+    bs_display_solve_snap: unsafe extern "C" fn(
+        *const BsPixelRect,
+        *const BsPixelRect,
+        u32,
+        i32,
+        u32,
+        i32,
+        i32,
+        u8,
+        u8,
+        *mut BsWindowSnapOut,
+    ) -> i32,
+    bs_display_cycle_zone: unsafe extern "C" fn(
+        *const BsPixelRect,
+        *const BsPixelRect,
+        u32,
+        i32,
+        u32,
+        i32,
+        i32,
+        *mut BsPixelRect,
+    ) -> i32,
+    bs_wallpaper_compute_rect:
+        unsafe extern "C" fn(i32, i32, i32, i32, u32, i32, i32, i32, *mut BsPixelRect) -> i32,
+    bs_trigger_matches: unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+    ) -> u8,
+    bs_clip_should_exclude: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> u8,
+    bs_clip_classify: unsafe extern "C" fn(*const u8, usize) -> u32,
+    bs_clip_transform: unsafe extern "C" fn(*const u8, usize, u32, *mut u8, usize) -> u32,
+    bs_eval_answer:
+        unsafe extern "C" fn(*const u8, usize, i32, i32, i32, i32, i32, *mut u8, usize) -> u32,
+    bs_eval_devtool:
+        unsafe extern "C" fn(*const u8, usize, i64, u64, u64, *mut u8, usize) -> u32,
+
     blood_last_trap_code: Option<unsafe extern "C" fn() -> i32>,
     blood_last_trap_msg: Option<unsafe extern "C" fn() -> *const c_char>,
 }
@@ -905,6 +985,20 @@ impl BloodCore {
                 bs_pill_push_event: *lib.get(b"bs_pill_push_event\0").map_err(sym_err)?,
                 bs_pill_clear_event: *lib.get(b"bs_pill_clear_event\0").map_err(sym_err)?,
                 bs_pill_get_event_state: *lib.get(b"bs_pill_get_event_state\0").map_err(sym_err)?,
+
+                bs_display_zone_count: *lib.get(b"bs_display_zone_count\0").map_err(sym_err)?,
+                bs_display_get_zone: *lib.get(b"bs_display_get_zone\0").map_err(sym_err)?,
+                bs_display_solve_snap: *lib.get(b"bs_display_solve_snap\0").map_err(sym_err)?,
+                bs_display_cycle_zone: *lib.get(b"bs_display_cycle_zone\0").map_err(sym_err)?,
+                bs_wallpaper_compute_rect: *lib
+                    .get(b"bs_wallpaper_compute_rect\0")
+                    .map_err(sym_err)?,
+                bs_trigger_matches: *lib.get(b"bs_trigger_matches\0").map_err(sym_err)?,
+                bs_clip_should_exclude: *lib.get(b"bs_clip_should_exclude\0").map_err(sym_err)?,
+                bs_clip_classify: *lib.get(b"bs_clip_classify\0").map_err(sym_err)?,
+                bs_clip_transform: *lib.get(b"bs_clip_transform\0").map_err(sym_err)?,
+                bs_eval_answer: *lib.get(b"bs_eval_answer\0").map_err(sym_err)?,
+                bs_eval_devtool: *lib.get(b"bs_eval_devtool\0").map_err(sym_err)?,
 
                 blood_last_trap_code: lib.get(b"blood_last_trap_code\0").ok().map(|s| *s),
                 blood_last_trap_msg: lib.get(b"blood_last_trap_msg\0").ok().map(|s| *s),
@@ -1525,6 +1619,278 @@ impl BloodCore {
         }
         out
     }
+
+    // --- UltraDisplay Blood Engine (v4) ---
+
+    pub fn display_zone_count(&self, preset: u32) -> u32 {
+        unsafe { (self.fns.bs_display_zone_count)(preset) }
+    }
+
+    pub fn display_get_zones(
+        &self,
+        work: BsPixelRect,
+        bar_edge: u32,
+        bar_inset_px: i32,
+        preset: u32,
+        padding_px: i32,
+    ) -> Vec<BsPixelRect> {
+        let count = self.display_zone_count(preset);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let mut z = BsPixelRect::default();
+            let ok = unsafe {
+                (self.fns.bs_display_get_zone)(
+                    &work,
+                    bar_edge,
+                    bar_inset_px,
+                    preset,
+                    padding_px,
+                    i,
+                    &mut z,
+                ) != 0
+            };
+            if ok {
+                out.push(z);
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_solve_snap(
+        &self,
+        win: BsPixelRect,
+        work: BsPixelRect,
+        bar_edge: u32,
+        bar_inset_px: i32,
+        preset: u32,
+        padding_px: i32,
+        snap_dist_px: i32,
+        snap_monitor_edges: bool,
+        snap_virtual_splits: bool,
+    ) -> BsWindowSnapOut {
+        let mut out = BsWindowSnapOut::default();
+        unsafe {
+            let _ = (self.fns.bs_display_solve_snap)(
+                &win,
+                &work,
+                bar_edge,
+                bar_inset_px,
+                preset,
+                padding_px,
+                snap_dist_px,
+                u8::from(snap_monitor_edges),
+                u8::from(snap_virtual_splits),
+                &mut out,
+            );
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_cycle_zone(
+        &self,
+        win: BsPixelRect,
+        work: BsPixelRect,
+        bar_edge: u32,
+        bar_inset_px: i32,
+        preset: u32,
+        padding_px: i32,
+        direction: i32,
+    ) -> BsPixelRect {
+        let mut out = BsPixelRect::default();
+        unsafe {
+            let _ = (self.fns.bs_display_cycle_zone)(
+                &win,
+                &work,
+                bar_edge,
+                bar_inset_px,
+                preset,
+                padding_px,
+                direction,
+                &mut out,
+            );
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn wallpaper_compute_rect(
+        &self,
+        src_w: i32,
+        src_h: i32,
+        dst_w: i32,
+        dst_h: i32,
+        fit_mode: u32,
+        scale_pct: i32,
+        bezel_x: i32,
+        bezel_y: i32,
+    ) -> BsPixelRect {
+        let mut out = BsPixelRect::default();
+        unsafe {
+            let _ = (self.fns.bs_wallpaper_compute_rect)(
+                src_w,
+                src_h,
+                dst_w,
+                dst_h,
+                fit_mode,
+                scale_pct,
+                bezel_x,
+                bezel_y,
+                &mut out,
+            );
+        }
+        out
+    }
+
+    pub fn trigger_matches(
+        &self,
+        proc_filter: &str,
+        title_filter: &str,
+        actual_proc: &str,
+        actual_title: &str,
+    ) -> bool {
+        let pf = proc_filter.as_bytes();
+        let tf = title_filter.as_bytes();
+        let ap = actual_proc.as_bytes();
+        let at = actual_title.as_bytes();
+        unsafe {
+            (self.fns.bs_trigger_matches)(
+                if pf.is_empty() { std::ptr::null() } else { pf.as_ptr() },
+                pf.len(),
+                if tf.is_empty() { std::ptr::null() } else { tf.as_ptr() },
+                tf.len(),
+                if ap.is_empty() { std::ptr::null() } else { ap.as_ptr() },
+                ap.len(),
+                if at.is_empty() { std::ptr::null() } else { at.as_ptr() },
+                at.len(),
+            ) != 0
+        }
+    }
+
+    pub fn clip_should_exclude(&self, proc_name: &str, text: &str) -> bool {
+        let pb = proc_name.as_bytes();
+        let tb = text.as_bytes();
+        unsafe {
+            (self.fns.bs_clip_should_exclude)(
+                if pb.is_empty() { std::ptr::null() } else { pb.as_ptr() },
+                pb.len(),
+                if tb.is_empty() { std::ptr::null() } else { tb.as_ptr() },
+                tb.len(),
+            ) != 0
+        }
+    }
+
+    pub fn clip_classify(&self, text: &str) -> u32 {
+        let tb = text.as_bytes();
+        unsafe {
+            (self.fns.bs_clip_classify)(
+                if tb.is_empty() { std::ptr::null() } else { tb.as_ptr() },
+                tb.len(),
+            )
+        }
+    }
+
+    pub fn clip_transform(&self, text: &str, mode: u32) -> String {
+        let tb = text.as_bytes();
+        let mut buf = vec![0u8; (tb.len() * 4).clamp(1024, 65536)];
+        let n = unsafe {
+            (self.fns.bs_clip_transform)(
+                if tb.is_empty() { std::ptr::null() } else { tb.as_ptr() },
+                tb.len(),
+                mode,
+                buf.as_mut_ptr(),
+                buf.len(),
+            ) as usize
+        };
+        if n == 0 {
+            return text.to_string();
+        }
+        String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned()
+    }
+
+    pub fn eval_answer(
+        &self,
+        query: &str,
+        utc_year: i32,
+        utc_month: i32,
+        utc_day: i32,
+        utc_hour: i32,
+        utc_min: i32,
+    ) -> Option<BsInlineCard> {
+        let qb = query.as_bytes();
+        if qb.is_empty() {
+            return None;
+        }
+        let mut buf = [0u8; 2048];
+        let n = unsafe {
+            (self.fns.bs_eval_answer)(
+                qb.as_ptr(),
+                qb.len(),
+                utc_year,
+                utc_month,
+                utc_day,
+                utc_hour,
+                utc_min,
+                buf.as_mut_ptr(),
+                buf.len(),
+            ) as usize
+        };
+        parse_packed_card(&buf[..n.min(buf.len())])
+    }
+
+    pub fn eval_devtool(
+        &self,
+        query: &str,
+        now_unix: i64,
+        ent_hi: u64,
+        ent_lo: u64,
+    ) -> Option<BsInlineCard> {
+        let qb = query.as_bytes();
+        if qb.is_empty() {
+            return None;
+        }
+        let mut buf = [0u8; 8192];
+        let n = unsafe {
+            (self.fns.bs_eval_devtool)(
+                qb.as_ptr(),
+                qb.len(),
+                now_unix,
+                ent_hi,
+                ent_lo,
+                buf.as_mut_ptr(),
+                buf.len(),
+            ) as usize
+        };
+        parse_packed_card(&buf[..n.min(buf.len())])
+    }
+}
+
+/// Instant Answer or DevTool inline card returned by pure-Blood `answers.blood` / `devtools.blood`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BsInlineCard {
+    pub badge: String,
+    pub title: String,
+    pub subtitle: String,
+    pub copy_value: String,
+}
+
+fn parse_packed_card(bytes: &[u8]) -> Option<BsInlineCard> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let s = std::str::from_utf8(bytes).ok()?;
+    let mut parts = s.splitn(4, '\t');
+    let badge = parts.next()?.to_string();
+    let title = parts.next()?.to_string();
+    let subtitle = parts.next()?.to_string();
+    let copy_value = parts.next()?.to_string();
+    Some(BsInlineCard {
+        badge,
+        title,
+        subtitle,
+        copy_value,
+    })
 }
 
 impl Drop for BloodCore {

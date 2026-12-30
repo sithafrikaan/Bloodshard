@@ -1,27 +1,31 @@
-# BloodShard
+# BloodShard v1.1.0
 
-> **A gamer-first floating glass desktop shell for Windows 11 — built with a [Blood](https://blood-lang.org/) core (`bloodshard_core.dll`) and a thin native Rust compositor host (`bloodshard.exe` + `152 KB` `bloodshard_watchdog.exe`).**
-> Zero Electron. Zero DLL injection. Crash-safe taskbar replacement with automatic watchdog recovery.
+> **A gamer-first floating frosted-glass desktop shell, 180 Hz+ native VBlank spring engine, multi-monitor wallpaper collage & display suite, Control Center, Expanded Command Hub, supercharged Search Anything, clipboard manager, developer mini-suite, and AI MCP bridge for Windows 11 — powered by a pure [Blood](https://blood-lang.org/) core (`bloodshard_core.dll`, ABI v4) and a thin native Rust compositor host (`bloodshard.exe` + `152 KB` `bloodshard_watchdog.exe`).**
+> Zero Electron. Zero DLL injection. Zero admin rights. 0.00% idle CPU. ~33 MB dual-monitor RAM. Crash-safe taskbar replacement with automatic watchdog recovery.
 
 ![BloodShard Floating Obsidian Glass Bar](showcase/assets/shot_hero_bar.jpg)
 
-> **Inspired by [fursonek/smooth](https://github.com/fursonek/smooth)** — built clean-room from scratch to explore the [Blood](https://blood-lang.org/) programming language and push Windows 11 desktop glass in a gamer-first, multi-monitor direction. See [showcase/index.html](showcase/index.html) and [showcase/BloodShard_Sizzle_Reel.mp4](showcase/BloodShard_Sizzle_Reel.mp4) for the interactive playground and 60fps product demo.
+> **Inspired by [fursonek/smooth](https://github.com/fursonek/smooth) and [anomalyco/switchblade](https://github.com/anomalyco/switchblade)** — built 100% clean-room from scratch in [Blood](https://blood-lang.org/) + native Rust to unite floating Obsidian frosted-glass desktop bars, multi-monitor display & wallpaper control, instant answers & developer tools, and AI automation into one ultra-lightweight shell. See [showcase/index.html](showcase/index.html), [showcase/BloodShard_Sizzle_Reel.mp4](showcase/BloodShard_Sizzle_Reel.mp4), and [docs/PLUGINS.md](docs/PLUGINS.md).
 
-## Architecture (v0.08)
+## What's Inside BloodShard v1.1.0
 
-- **`bloodshard_core/` (Blood v0.0.23+):** Pure shell brain compiled to `bloodshard_core.dll` (`BS_ABI_VERSION = 3`) — owns stationary non-reflow hover physics across all 6 floating bar shards (including `BS_SHARD_TRAY`), silky damped springs for the Morph-out-of-Search-Icon launcher, wallpaper-adaptive Dark/Light glass palette + custom accent math, interactive Edit Mode magnetic snapping/detaching/fusing/nudging, sub-millisecond fuzzy search with frecency, instant calculator & `#hex` color swatch parser, audio-reactive equalizer smoothing, 16-sample network sparkline & GPU thermal-breathing pulse, and Living Pill events.
-- **`abi/bloodshard_abi.h`:** Flat `@repr(C)` C ABI contract (29 structs, 81 `bs_*` exports) verified with Clang C11/C++17 `_Static_assert`s and Rust compile-time size assertions.
-- **`bloodshard_win/` (Rust + Microsoft `windows` crate):** Thin native Windows 11 host rendering crisp per-monitor DPI frosted glass via **WinRT `Windows::UI::Composition` (`DWMWA_USE_HOSTBACKDROPBRUSH` + `CLSID_D2D1GaussianBlur`) + D3D11 + Direct2D + DirectWrite**:
-  - **True 26 px Hardware Gaussian Frosted Glass:** Real-time Windows 11 Gaussian blur clipped cleanly behind every floating bar shard, fused capsule, Search drawer, Tabbed Pill Home Panel, Performance Popover, System Tray Overflow Popup, AI Popover, Alert Banner, and Studio window (live-toggleable in Studio).
-  - **Dedicated System Tray Pill & Compact Frosted Overflow Popup:** Zero-injection `WS_EX_TOPMOST` `Shell_TrayWnd` `WM_COPYDATA` proxy (`SendNotifyMessageW(TaskbarCreated)` + `ChangeWindowMessageFilterEx(WM_COPYDATA, MSGFLT_ALLOW)`) + `NotifyIconSettings` companion surfaces Steam, Discord, Telegram, Stream Deck, Logitech G HUB, Google Drive, Gemini, iFi, NVIDIA, Windows Security, and more with **real native right-click context menus** (`WM_RBUTTONUP`), crisp vector Direct2D overflow icons (`Chevron` / `Dots` / `Grid` / `Minimal`), a tighter compact overflow grid, and a **scrollable Customize Tray** (`WM_MOUSEWHEEL` + scrollbar + `▲ / ▼`) so every tray app can be set to **Pill / Popup / Hide**.
-  - **App Dock Hover Live Window Previews & Multi-Window Picker (`preview_ui.rs`):** Hovering any running App Dock icon smoothly opens a 26 px Gaussian frosted-glass preview strip directly above the icon with **hardware-composited live Windows DWM thumbnails** (`DwmRegisterThumbnail`, 0% CPU!) for **every open window** of that app (e.g. multiple File Explorer or Firefox windows), subtle multi-window indicator ticks on the dock, click-to-focus/restore, and inline `×` close buttons.
-  - **Skinned BloodShard Frosted-Glass Context Menu (`context_menu.rs`):** Replaces the legacy Win32 `TrackPopupMenu` with a native 26 px Gaussian-blurred right-click menu matching BloodShard's theme, accent, UI font, and button style.
-  - **Per-Monitor 4-Edge Placement (`Bottom` | `Top` | `Left` | `Right`) & Smart Game Auto-Hide:** Every connected display can independently anchor its floating glass bar to the **Bottom**, **Top**, **Left**, or **Right** edge (persisted per monitor under `[monitor_edges]` in `config.toml`), with full vertical glass rails on `Left`/`Right` edges and automatic inward popover/preview/context-menu anchoring. Fullscreen game auto-hide hides **only** on the monitor running your game (`hide_only_game_monitor = true`), keeping BloodShard live with GPU temps, clock, audio, and apps on your side panel.
-  - **One-Click "Fit Clear of Bar" Window Bumper (`apps.rs`):** Both the Central Pill Home Panel header (`Fit Clear` for the active window) and every running app's right-click App Dock menu (`Fit Clear of Bar`) cleanly resize/bump windows overlapping BloodShard's bar edge (such as Discord tiled on the bottom of a portrait side monitor) clear of the bar with zero taskbar reservation needed.
-  - **Streamlined 6-Tab Customization Studio (`studio_ui.rs`):** Eliminated duplicate global shard toggles in favor of six crystal-clear tabs: **Appearance** (glass theme, accent, UI font, button style, blur & reactive glows), **Displays & Bars** (taskbar/monitor mode + unified selected-display pill toggles & `Bottom | Top | Left | Right` edge picker), **Motion**, **Widgets** (Central Pill clock & Day/Date, Tray overflow icon, Rig Telemetry & thermal thresholds, AI Limits), **Search & Capture** (hotkey, Win-key override, stash folder picker, indexing), and **Profiles & Edit**.
-  - **Solo `Win`-Key BloodShard Search (`Alt+Space` / `Win` tap):** Zero-injection low-level keyboard hook uses the unassigned `0xE8` Start-Menu mask key (zero accidental screenshots or `F24` hotkey triggers!) to open BloodShard Search on a solo `Win` tap while leaving all `Win+<key>` shortcuts 100% untouched.
-  - **Edge-to-Edge Full-Height Apps + Zero-Peek Taskbar Guard + Watchdog:** Releases Explorer's 48 px bottom strip so maximized apps go full height under the floating glass bar while locking out Explorer bottom-edge peek (`SetWinEventHook` + `EnableWindow(false)`). The 152 KB `bloodshard_watchdog.exe` (`0.00%` CPU) restores everything automatically on exit, crash, or hard-kill (`--try` for side-by-side preview, `--restore` / `.\scripts\restore-taskbar.ps1` anytime).
-  - **Interactive Performance Popover & Tabbed Pill Home Panel:** Clicking CPU / RAM / GPU / NET opens a live 60-second area/line performance graph + grouped Top-3 apps (`×` kill + `>top`). Clicking the Central Pill opens the 3-tab Home Panel (`Sound Suite` | `Stash` | `Calendar`) with 1-click WASAPI output switching, per-app volume mixer, Audio-Reactive equalizer, and real OLE `DoDragDrop` screenshot snips.
+### 1. Pure-Blood Core Engine (`bloodshard_core/`, ABI v4 — 55/55 Blood Tests)
+- **`display_engine.blood`:** Bar-aware virtual monitor splitting (7 presets: `Off`, `50/50`, `70/30`, `3-Col`, `25/50/25`, `Top/Bottom`, `Quad 2×2` — automatically deducts BloodShard's 4-edge bar clearance so snapped windows never get covered!), magnetic window snapping solver, portrait/landscape wallpaper crop & bezel geometry (`Fill`/`Fit`/`Stretch`/`Center`/`Tile`/`Span`), and window auto-placement trigger matching.
+- **`clipboard.blood`:** Password-manager & secret exclusion guard (blocks KeePass, Bitwarden, 1Password, CredentialUI, AWS/GitHub/Stripe/JWT/PEM secrets), clip classifier (`Text`/`Link`/`Color`/`JSON`), and text transforms (`UPPER`, `lower`, `Trim`, `Single-line`, `JSON Pretty`).
+- **`answers.blood`:** Sub-millisecond World Timezones (`now in tokyo`, `3pm pst in gmt`), Hinnant leap-year Date Math (`days until dec 25`, `2 weeks from today`), gamer/dev Unit Conversions (`1000 mbps to mb/s`, `144 fps to ms`, `100 c to f`, `km/mi`, `kg/lb`, `GB/GiB`), and pure-Blood **OKLCH / HSL / RGB / HEX** color science (`oklch #E11D48`).
+- **`devtools.blood`:** RFC 4122 **UUID v4** (`uuid`), Base64 (`b64` / `b64d`), URL codec (`urlenc` / `urldec`), Unix timestamp ↔ ISO-8601 (`ts`, `ts 1700000000`), JSON pretty-printer (`json {...}`), programmer radix converter (`hex 255`, `dec 0xDEAD`), and pure-Blood FIPS 180-4 **SHA-256** (`sha256 abc`, verified against NIST vectors).
+- **`layout.blood`, `motion.blood`, `shapes.blood`, `launcher.blood`, `edit_mode.blood`, `shell_state.blood`:** Stationary non-reflow shard hover physics, silky damped springs, wallpaper-adaptive Dark/Light glass palette, Edit Mode magnetic snapping/fusing/nudging, multi-token fuzzy search with frecency, audio-reactive equalizer smoothing, and GPU thermal-breathing pulse.
+
+### 2. Native Windows 11 Compositor, Command Hub & Display Suite (`bloodshard_win/` — 45/45 Rust Tests)
+- **True 26 px Hardware Gaussian Frosted Glass & 180 Hz+ DWM VBlank Fluidity:** WinRT `Windows::UI::Composition` (`DWMWA_USE_HOSTBACKDROPBRUSH` + `CLSID_D2D1GaussianBlur`, `SPEED` optimization) + Direct2D + DirectWrite driven by a Dual-Mode `DwmFlush` VBlank pacer that locks interactive springs to your display's native refresh rate (60/120/144/180/240 Hz), drops background audio EQ to a lean ~35 fps cadence, and parks on a `Condvar` at **0.00% CPU** at rest.
+- **Dedicated `Controls` Quick Settings Shard & Flyout (`quick_settings.rs`, `hub_ui.rs`):** Per-monitor toggleable Quick Settings glass capsule unfolding into 2×2 Hero Tiles (Live Ethernet/Wi-Fi speed, Bluetooth, inline 1-click WASAPI Sound Output switcher, 1-click Windows Power Plan cycler), wide tactile Master Volume capsule slider (+ optional 2nd OLED Dimmer or DDC/CI Monitor Brightness slider), 4×2 Quick Action Grid (Dark/Light, OLED Dimmer, Snip, Cursor Color Picker, Night Light, Mic Mute, Solo Comms, Display Cast), and Lock/Studio/Sleep footer.
+- **Upgraded Taller Central Pill "Expanded Command Hub" & Animated Power Menu (`hub_ui.rs`, `media.rs`, `calendar_hub.rs`):** Custom Greeting Name header, live **GSMTC Album Artwork** + timeline progress Now Playing hero card (no timer clutter), **`Sound Suite` | `Stash` | `To-Do`** tabs (with classic Compact mode option in Studio), **Docked 7-Day Week Strip & Schedule Preview** (natural time quick-add opening pre-filled Google Calendar / Outlook Web + optional passive 30-minute read-only `.ics` sync paused while gaming), and a bottom-right **Animated Frosted-Glass Power Menu** (`Lock`, `Sleep`, `Sign Out`, 2-click safety-confirmed `Restart` & `Shut Down`, `Quit BloodShard`) with **4 selectable vector icon styles** (`Classic`, `Bolt`, `Ring`, `Minimal`).
+- **Per-Monitor 4-Edge Bars & Smart Game Auto-Hide:** Anchor any connected monitor independently to `Bottom`, `Top`, `Left`, or `Right` (full vertical glass rails). Fullscreen game auto-hide hides **only** on the monitor running your game (`hide_only_game_monitor = true`), keeping live GPU temps, audio, clock, and apps visible on your side panel.
+- **Per-Monitor Multi-Panel Wallpaper Collage Engine & Anti-Reset Guard (`wallpaper_engine.rs`):** COM `IDesktopWallpaper` + WIC pre-rendered per-monitor wallpapers supporting **1 to 5 independent panels per monitor** (vertical or horizontal split — ideal for stacking landscape images cleanly on portrait side panels or ultra-wides) with Seam Blend (`Hard`, `Soft Fade`, `Glass Gap`), live preview thumbnails in Studio, Fit modes, Color Filters (`Grayscale`/`Sepia`/`Night Dim`/`High Contrast`), Zoom/Brightness/Contrast, folder slideshows, instant live glass-tint resync, and automatic recovery after `WM_DISPLAYCHANGE`, session unlock (`WTS_SESSION_UNLOCK`), or sleep wake (`WM_POWERBROADCAST`).
+- **Bar-Aware Magnetic Window Snapping, Window Profiles & OLED Monitor Dimmer (`window_mgr.rs`, `monitor_fader.rs`):** Zero-idle-CPU `SetWinEventHook` snapping & auto-placement triggers, Search quick commands (`>snap`, `>next mon`, `>center`, `>ontop`, `>trans`, `>layout save/restore`, `>disp save/apply`, `>dim`), and a click-through OLED Inactive Monitor Dimmer that **never** dims an active fullscreen game monitor.
+- **Zero-Polling Clipboard History & On-Demand Live Web Tools (`clipboard_mgr.rs`, `live_tools.rs`):** `AddClipboardFormatListener` (`>clip` + opt-in `Win+V`) with Paste Queue & transforms, plus strictly on-demand WinHTTP tools: Currency FX (`100 usd to zar`), Weather (`weather cape town`), Dictionary (`define serendipity`), Translator (`tr es hello`), and Cloudflare Speedtest (`>speed`).
+- **Unified 7-Tab Obsidian Customization Studio (`studio_ui.rs`):** Includes the **Interactive Obsidian Glass Monitor Canvas** in **Displays & Bars** (click displays to edit bar edge, virtual split gridlines, live Hz & orientation, magnetic snap & OLED dimmer) and the dedicated **Wallpapers** tab!
+- **Extensions, Sandboxed Plugins, `bloodshard ctl` & `bloodshard mcp` (`plugins.rs`, `ctl_mcp.rs`):** Hot-reloaded TOML extensions, sandboxed out-of-process JSON-stdio plugins, a local Named Pipe CLI (`bloodshard ctl status|theme|accent|profile|dim|notify|...`), and a built-in stdio JSON-RPC 2.0 MCP server (`bloodshard mcp`) for AI assistants. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ## Building
 
@@ -30,7 +34,7 @@ Prerequisites on Windows 11 x64:
 - LLVM/Clang (`clang.exe` + `lld-link.exe`, e.g. `scoop install llvm`)
 - Rust (`cargo` / `rustc`) + Visual Studio C++ Build Tools
 
-Build `bloodshard_core.dll`, `bloodshard.exe`, and `bloodshard_watchdog.exe`, run all tests, and stage into `dist\`:
+Build `bloodshard_core.dll`, `bloodshard.exe`, and `bloodshard_watchdog.exe`, run all 100 unit tests (55 Blood + 45 Rust), and stage into `dist\`:
 
 ```powershell
 .\build.ps1
@@ -50,26 +54,29 @@ Build `bloodshard_core.dll`, `bloodshard.exe`, and `bloodshard_watchdog.exe`, ru
 
 # Emergency taskbar restore anytime
 .\dist\bloodshard.exe --restore
-# or:
-.\scripts\restore-taskbar.ps1
 
-# Preview & test flags
-.\dist\bloodshard.exe --all-monitors
-.\dist\bloodshard.exe --top
-.\dist\bloodshard.exe --left
-.\dist\bloodshard.exe --right
-.\dist\bloodshard.exe --expand-pill
-.\dist\bloodshard.exe --open-ai-popover --demo-ai
-.\dist\bloodshard.exe --open-launcher --query ">top"
-.\dist\bloodshard.exe --open-studio --studio-tab 1
-.\dist\bloodshard.exe --open-edit-mode
+# Script & AI Control Bridge
+.\dist\bloodshard.exe ctl status
+.\dist\bloodshard.exe ctl theme dark
+.\dist\bloodshard.exe ctl dim toggle
+.\dist\bloodshard.exe mcp
+
+# Preview & inspection flags
+.\dist\bloodshard.exe --expand-pill                  # Open Expanded Command Hub
+.\dist\bloodshard.exe --open-power-menu              # Open Hub with animated Power Menu
+.\dist\bloodshard.exe --open-controls                # Open Quick Settings Control Center
+.\dist\bloodshard.exe --open-studio --studio-tab 1   # Displays & Interactive Monitor Canvas
+.\dist\bloodshard.exe --open-studio --studio-tab 6   # Per-Monitor Wallpaper Collage Studio
+.\dist\bloodshard.exe --open-launcher --query "sha256 bloodshard"
+.\dist\bloodshard.exe --open-launcher --query ">clip "
 .\dist\bloodshard.exe --version
 ```
 
 ## Inspiration & Credits
 
-- **[Smooth (`fursonek/smooth`)](https://github.com/fursonek/smooth):** BloodShard was directly inspired by Smooth's gorgeous floating glass bar, dynamic pill, and `--try` preview ergonomics. BloodShard is an independent clean-room implementation written from scratch with a Blood core and a gamer-focused feature set — huge shout-out to the Smooth project for sparking the idea!
-- **[Blood Programming Language](https://blood-lang.org/):** Powers `bloodshard_core.dll` (spring physics, non-reflow shard layouts, fuzzy search, glass palette math, and Edit Mode snapping).
+- **[Smooth (`fursonek/smooth`)](https://github.com/fursonek/smooth):** Sparked BloodShard's floating frosted-glass bar, dynamic pill, and `--try` ergonomics.
+- **[Switchblade (`anomalyco/switchblade`)](https://github.com/anomalyco/switchblade):** Inspired BloodShard v1.0's clean-room Search power-ups (clipboard history + paste queue, instant answers, developer mini-suite, live web tools, extensions/plugins, and `ctl`/`mcp` automation bridge).
+- **[Blood Programming Language](https://blood-lang.org/):** Powers `bloodshard_core.dll` (ABI v4: display & wallpaper geometry, spring physics, clipboard privacy guard, instant answers, SHA-256/DevTools, fuzzy search, glass palette math, and Edit Mode snapping).
 
 ## License
 

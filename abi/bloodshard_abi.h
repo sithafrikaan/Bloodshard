@@ -34,7 +34,7 @@ extern "C" {
 /* Version & Constants                                                        */
 /* ========================================================================== */
 
-#define BS_ABI_VERSION          3u
+#define BS_ABI_VERSION          4u
 
 /* Bar vertical placement */
 #define BS_BAR_BOTTOM           0u
@@ -94,13 +94,14 @@ extern "C" {
 #define BS_CAT_COMMAND          3u
 
 /* Customization Studio tabs */
-#define BS_STUDIO_TAB_GLASS     0u
-#define BS_STUDIO_TAB_DISPLAYS  1u
-#define BS_STUDIO_TAB_MOTION    2u
-#define BS_STUDIO_TAB_SHARDS    3u
-#define BS_STUDIO_TAB_LAUNCHER  4u
-#define BS_STUDIO_TAB_PROFILES  5u
-#define BS_STUDIO_TAB_COUNT     6u
+#define BS_STUDIO_TAB_GLASS      0u
+#define BS_STUDIO_TAB_DISPLAYS   1u
+#define BS_STUDIO_TAB_MOTION     2u
+#define BS_STUDIO_TAB_SHARDS     3u
+#define BS_STUDIO_TAB_LAUNCHER   4u
+#define BS_STUDIO_TAB_PROFILES   5u
+#define BS_STUDIO_TAB_WALLPAPERS 6u
+#define BS_STUDIO_TAB_COUNT      7u
 
 /* Edit Mode snap guide orientations & kinds (v3) */
 #define BS_GUIDE_VERTICAL       0u
@@ -774,6 +775,56 @@ extern int32_t  bs_pill_push_event(BsHandle handle, uint8_t kind, float ttl_secs
                                    uint8_t r, uint8_t g, uint8_t b);
 extern int32_t  bs_pill_clear_event(BsHandle handle);
 extern int32_t  bs_pill_get_event_state(BsHandle handle, BsPillEventState *out_event);
+
+/* --- UltraDisplay Blood Engine Exports (v4) --- */
+typedef struct {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} BsPixelRect;
+
+typedef struct {
+    BsPixelRect rect;
+    uint8_t     snapped_x;
+    uint8_t     snapped_y;
+    uint8_t     _pad0;
+    uint8_t     _pad1;
+} BsWindowSnapOut;
+
+extern uint32_t bs_display_zone_count(uint32_t preset);
+extern int32_t  bs_display_get_zone(const BsPixelRect *work, uint32_t bar_edge, int32_t bar_inset_px,
+                                    uint32_t preset, int32_t padding_px, uint32_t zone_index,
+                                    BsPixelRect *out_zone);
+extern int32_t  bs_display_solve_snap(const BsPixelRect *win, const BsPixelRect *work,
+                                      uint32_t bar_edge, int32_t bar_inset_px, uint32_t preset,
+                                      int32_t padding_px, int32_t snap_dist_px,
+                                      uint8_t snap_monitor_edges, uint8_t snap_virtual_splits,
+                                      BsWindowSnapOut *out_snap);
+extern int32_t  bs_display_cycle_zone(const BsPixelRect *win, const BsPixelRect *work,
+                                      uint32_t bar_edge, int32_t bar_inset_px, uint32_t preset,
+                                      int32_t padding_px, int32_t direction, BsPixelRect *out_rect);
+extern int32_t  bs_wallpaper_compute_rect(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h,
+                                          uint32_t fit_mode, int32_t scale_pct,
+                                          int32_t bezel_x, int32_t bezel_y, BsPixelRect *out_rect);
+extern uint8_t  bs_trigger_matches(const uint8_t *pf_ptr, size_t pf_len,
+                                   const uint8_t *tf_ptr, size_t tf_len,
+                                   const uint8_t *ap_ptr, size_t ap_len,
+                                   const uint8_t *at_ptr, size_t at_len);
+
+/* --- Clipboard Privacy, Instant Answers & DevTools Exports (v4) --- */
+extern uint8_t  bs_clip_should_exclude(const uint8_t *proc_ptr, size_t proc_len,
+                                       const uint8_t *text_ptr, size_t text_len);
+extern uint32_t bs_clip_classify(const uint8_t *text_ptr, size_t text_len);
+extern uint32_t bs_clip_transform(const uint8_t *text_ptr, size_t text_len, uint32_t mode,
+                                  uint8_t *out_ptr, size_t out_cap);
+extern uint32_t bs_eval_answer(const uint8_t *query_ptr, size_t query_len,
+                               int32_t utc_year, int32_t utc_month, int32_t utc_day,
+                               int32_t utc_hour, int32_t utc_min,
+                               uint8_t *out_ptr, size_t out_cap);
+extern uint32_t bs_eval_devtool(const uint8_t *query_ptr, size_t query_len,
+                                int64_t now_unix, uint64_t ent_hi, uint64_t ent_lo,
+                                uint8_t *out_ptr, size_t out_cap);
 
 /* --- Blood Embedding Runtime Exports (emitted automatically by blood build --emit cdylib) --- */
 extern int32_t     blood_thread_enter(void);

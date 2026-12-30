@@ -4,12 +4,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub const APP_VERSION: &str = "0.0.8";
+pub const APP_VERSION: &str = "1.1.0";
+
+pub const CONTROLS_SLIDER2_OFF: u32 = 0;
+pub const CONTROLS_SLIDER2_OLED_DIMMER: u32 = 1;
+pub const CONTROLS_SLIDER2_BRIGHTNESS: u32 = 2;
 
 pub const TRAY_ICON_CHEVRON: u32 = 0;
 pub const TRAY_ICON_DOTS: u32 = 1;
 pub const TRAY_ICON_GRID: u32 = 2;
 pub const TRAY_ICON_MINIMAL: u32 = 3;
+
+pub const POWER_ICON_CLASSIC: u32 = 0;
+pub const POWER_ICON_BOLT: u32 = 1;
+pub const POWER_ICON_RING: u32 = 2;
+pub const POWER_ICON_MINIMAL: u32 = 3;
 
 pub const BTN_STYLE_ROUNDED: u32 = 0;
 pub const BTN_STYLE_CAPSULE: u32 = 1;
@@ -25,6 +34,7 @@ pub struct MonitorShardMask {
     pub telemetry: bool,
     pub tray: bool,
     pub ai_limits: bool,
+    pub controls: bool,
 }
 
 impl MonitorShardMask {
@@ -36,6 +46,7 @@ impl MonitorShardMask {
         if self.telemetry { parts.push("telemetry"); }
         if self.tray { parts.push("tray"); }
         if self.ai_limits { parts.push("ai"); }
+        if self.controls { parts.push("controls"); }
         parts.join(",")
     }
 
@@ -47,6 +58,7 @@ impl MonitorShardMask {
             telemetry: false,
             tray: false,
             ai_limits: false,
+            controls: false,
         };
         for tok in s.split(',') {
             match tok.trim().to_ascii_lowercase().as_str() {
@@ -56,11 +68,13 @@ impl MonitorShardMask {
                 "telemetry" | "perf" => m.telemetry = true,
                 "tray" | "systray" => m.tray = true,
                 "ai" | "ai_limits" => m.ai_limits = true,
+                "controls" | "quick_settings" => m.controls = true,
                 _ => {}
             }
         }
         // Always ensure at least one pill remains visible so a monitor bar is never invisible/stuck
-        if !m.search && !m.apps && !m.pill && !m.telemetry && !m.tray && !m.ai_limits {
+        if !m.search && !m.apps && !m.pill && !m.telemetry && !m.tray && !m.ai_limits && !m.controls
+        {
             m.pill = true;
         }
         m
@@ -150,6 +164,7 @@ pub struct HostConfig {
     pub custom_stiffness: f32, // 0.0 = use preset
     pub custom_damping: f32,   // 0.0 = use preset
     pub hover_lift: f32,
+    pub respect_os_reduced_motion: bool, // OFF by default so Windows "Animation effects = OFF" never kills BloodShard springs!
 
     // Telemetry toggles & thresholds
     pub show_cpu: bool,
@@ -194,10 +209,23 @@ pub struct HostConfig {
     pub user_greeting_name: String,
     pub stash_dir: String,
     pub tray_icon_style: u32,
+    pub power_icon_style: u32,
     pub ui_font_family: String,
     pub button_style: u32,
     pub monitor_shards: BTreeMap<u32, MonitorShardMask>,
     pub monitor_positions: BTreeMap<u32, BarPosition>,
+    // v1.0 Search Power-Ups, Clipboard History & Live Tools
+    pub clipboard_history_enabled: bool,
+    pub clipboard_win_v_hotkey: bool, // Opt-in OFF by default
+    pub live_search_tools_enabled: bool,
+    // v1.1 Controls Shard, Expanded Command Hub, Calendar Sync & To-Do
+    pub show_controls_shard: bool,
+    pub controls_second_slider: u32, // 0=Off, 1=OLED Dimmer, 2=Brightness (DDC/CI)
+    pub pill_hub_expanded: bool,
+    pub pill_show_todo_tab: bool,
+    pub pill_show_calendar: bool,
+    pub calendar_ics_url: String,
+    pub calendar_provider: u32, // 0=Google, 1=Outlook, 2=Local, 3=Local+Google
 }
 
 impl HostConfig {
@@ -222,8 +250,37 @@ impl HostConfig {
                 telemetry: self.show_telemetry,
                 tray: self.show_tray_shard,
                 ai_limits: self.show_ai_limits,
+                controls: self.show_controls_shard,
             }
         }
+    }
+
+    /// Returns whether BloodShard should honor OS reduced-motion suppression.
+    /// Defaults to `false` so disabling Windows' slow maximize/minimize animations never
+    /// silently kills BloodShard's Search morph or Spring presets unless the user opts in.
+    pub fn effective_reduced_motion(&self, os_reduced_motion: bool) -> bool {
+        self.respect_os_reduced_motion && os_reduced_motion
+    }
+
+    /// Returns `(stiffness, damping)` matching `bloodshard_core/motion.blood` for host overlays
+    /// (Context Menu, Window Preview Strip, Bar Popovers, Studio Live Spring Preview).
+    pub fn effective_spring_params(&self) -> (f32, f32) {
+        let (base_k, base_c) = match self.motion {
+            MotionPreset::Snappy => (520.0f32, 24.0f32),
+            MotionPreset::Smooth => (240.0f32, 26.0f32),
+            MotionPreset::Calm => (110.0f32, 23.0f32),
+        };
+        let k = if self.custom_stiffness > 0.5 {
+            self.custom_stiffness.clamp(40.0, 1200.0)
+        } else {
+            base_k
+        };
+        let c = if self.custom_damping > 0.5 {
+            self.custom_damping.clamp(5.0, 100.0)
+        } else {
+            base_c
+        };
+        (k, c)
     }
 
     /// Converts config to `BsConfigV3` with per-monitor shard & edge overrides applied for `mon_idx`.
@@ -291,6 +348,7 @@ impl Default for HostConfig {
             custom_stiffness: 0.0,
             custom_damping: 0.0,
             hover_lift: 5.0,
+            respect_os_reduced_motion: false,
 
             show_cpu: true,
             show_ram: true,
@@ -330,10 +388,21 @@ impl Default for HostConfig {
             user_greeting_name: default_user_greeting_name(),
             stash_dir: String::new(),
             tray_icon_style: TRAY_ICON_CHEVRON,
+            power_icon_style: POWER_ICON_CLASSIC,
             ui_font_family: "Segoe UI Variable".to_string(),
             button_style: BTN_STYLE_ROUNDED,
             monitor_shards: BTreeMap::new(),
             monitor_positions: BTreeMap::new(),
+            clipboard_history_enabled: true,
+            clipboard_win_v_hotkey: false,
+            live_search_tools_enabled: true,
+            show_controls_shard: true,
+            controls_second_slider: CONTROLS_SLIDER2_OFF,
+            pill_hub_expanded: true,
+            pill_show_todo_tab: true,
+            pill_show_calendar: true,
+            calendar_ics_url: String::new(),
+            calendar_provider: 3, // Local + Google Calendar pre-filled quick-add!
         }
     }
 }
@@ -613,6 +682,8 @@ pub struct CliOptions {
     pub perf_tab: Option<u32>,
     pub open_tray_popover: bool,
     pub open_tray_customize: bool,
+    pub open_controls: bool,
+    pub open_power_menu: bool,
     pub open_preview: bool,
     pub open_context_menu: bool,
     pub diag_tray: bool,
@@ -662,7 +733,7 @@ impl CliOptions {
                 "--pill-tab" => {
                     if let Some(t) = args.get(i + 1).and_then(|s| s.parse::<u32>().ok()) {
                         opts.expand_pill = true;
-                        opts.pill_tab = Some(t.min(2));
+                        opts.pill_tab = Some(t.min(3));
                         i += 1;
                     }
                 }
@@ -714,6 +785,11 @@ impl CliOptions {
                 "--open-tray-customize" => {
                     opts.open_tray_popover = true;
                     opts.open_tray_customize = true;
+                }
+                "--open-controls" => opts.open_controls = true,
+                "--open-power-menu" => {
+                    opts.expand_pill = true;
+                    opts.open_power_menu = true;
                 }
                 "--open-preview" => opts.open_preview = true,
                 "--open-context-menu" => opts.open_context_menu = true,
@@ -1019,6 +1095,11 @@ pub fn parse_config_toml_str(text: &str) -> HostConfig {
                     cfg.hover_lift = v.clamp(0.0, 14.0);
                 }
             }
+            "respect_os_reduced_motion" | "motion.respect_os_reduced_motion" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.respect_os_reduced_motion = b;
+                }
+            }
             "search_morph_anim" | "motion.search_morph_anim" | "launcher.search_morph_anim" => {
                 match unquote(val).to_ascii_lowercase().as_str() {
                     "morph" | "morph_from_icon" | "0" => cfg.search_morph_anim = BS_SEARCH_ANIM_MORPH,
@@ -1243,6 +1324,14 @@ pub fn parse_config_toml_str(text: &str) -> HostConfig {
                     _ => cfg.tray_icon_style = TRAY_ICON_CHEVRON,
                 }
             }
+            "power_icon_style" | "shards.power_icon_style" | "appearance.power_icon_style" => {
+                match unquote(val).to_ascii_lowercase().as_str() {
+                    "bolt" | "1" => cfg.power_icon_style = POWER_ICON_BOLT,
+                    "ring" | "2" => cfg.power_icon_style = POWER_ICON_RING,
+                    "minimal" | "3" => cfg.power_icon_style = POWER_ICON_MINIMAL,
+                    _ => cfg.power_icon_style = POWER_ICON_CLASSIC,
+                }
+            }
             "ui_font_family" | "appearance.ui_font_family" | "appearance.font" => {
                 let f = unquote(val);
                 if !f.is_empty() {
@@ -1254,6 +1343,63 @@ pub fn parse_config_toml_str(text: &str) -> HostConfig {
                     "capsule" | "pill" | "1" => cfg.button_style = BTN_STYLE_CAPSULE,
                     "sharp" | "compact" | "2" => cfg.button_style = BTN_STYLE_SHARP,
                     _ => cfg.button_style = BTN_STYLE_ROUNDED,
+                }
+            }
+            "clipboard_history_enabled" | "launcher.clipboard_history_enabled" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.clipboard_history_enabled = b;
+                }
+            }
+            "clipboard_win_v_hotkey" | "launcher.clipboard_win_v_hotkey" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.clipboard_win_v_hotkey = b;
+                }
+            }
+            "live_search_tools_enabled"
+            | "launcher.live_search_tools_enabled"
+            | "v1_tools.live_search_tools_enabled" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.live_search_tools_enabled = b;
+                }
+            }
+            "show_controls_shard" | "shards.controls" | "hub.show_controls_shard" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.show_controls_shard = b;
+                }
+            }
+            "controls_second_slider"
+            | "shards.controls_second_slider"
+            | "hub.controls_second_slider" => {
+                match unquote(val).to_ascii_lowercase().as_str() {
+                    "oled" | "dimmer" | "1" => cfg.controls_second_slider = CONTROLS_SLIDER2_OLED_DIMMER,
+                    "brightness" | "ddc" | "2" => cfg.controls_second_slider = CONTROLS_SLIDER2_BRIGHTNESS,
+                    _ => cfg.controls_second_slider = CONTROLS_SLIDER2_OFF,
+                }
+            }
+            "pill_hub_expanded" | "shards.pill_hub_expanded" | "hub.pill_hub_expanded" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.pill_hub_expanded = b;
+                }
+            }
+            "pill_show_todo_tab" | "shards.pill_show_todo_tab" | "hub.pill_show_todo_tab" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.pill_show_todo_tab = b;
+                }
+            }
+            "pill_show_calendar" | "shards.pill_show_calendar" | "hub.pill_show_calendar" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.pill_show_calendar = b;
+                }
+            }
+            "calendar_ics_url" | "v1_tools.calendar_ics_url" => {
+                cfg.calendar_ics_url = unquote(val);
+            }
+            "calendar_provider" | "v1_tools.calendar_provider" => {
+                match unquote(val).to_ascii_lowercase().as_str() {
+                    "google" | "0" => cfg.calendar_provider = 0,
+                    "outlook" | "1" => cfg.calendar_provider = 1,
+                    "local" | "2" => cfg.calendar_provider = 2,
+                    _ => cfg.calendar_provider = 3,
                 }
             }
             k if k.starts_with("monitor_shards.m") => {
@@ -1348,11 +1494,32 @@ pub fn serialize_config_toml_str(cfg: &HostConfig) -> String {
         .ui_font_family
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
+    let escaped_ics = cfg
+        .calendar_ics_url
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    let slider2_str = match cfg.controls_second_slider {
+        CONTROLS_SLIDER2_OLED_DIMMER => "oled",
+        CONTROLS_SLIDER2_BRIGHTNESS => "brightness",
+        _ => "off",
+    };
+    let cal_prov_str = match cfg.calendar_provider {
+        0 => "google",
+        1 => "outlook",
+        2 => "local",
+        _ => "both_google",
+    };
     let tray_style_str = match cfg.tray_icon_style {
         TRAY_ICON_DOTS => "dots",
         TRAY_ICON_GRID => "grid",
         TRAY_ICON_MINIMAL => "minimal",
         _ => "chevron",
+    };
+    let power_style_str = match cfg.power_icon_style {
+        POWER_ICON_BOLT => "bolt",
+        POWER_ICON_RING => "ring",
+        POWER_ICON_MINIMAL => "minimal",
+        _ => "classic",
     };
     let btn_style_str = match cfg.button_style {
         BTN_STYLE_CAPSULE => "capsule",
@@ -1412,6 +1579,7 @@ custom_stiffness = {stiff:.1}           # 0 = use preset
 custom_damping = {damp:.1}              # 0 = use preset
 hover_lift = {lift:.1}
 search_morph_anim = "{morph_str}"       # "morph", "center_pop", or "instant"
+respect_os_reduced_motion = {respect_os_rm}
 
 [shards]
 search = {show_search}
@@ -1420,6 +1588,7 @@ pill = {show_pill}
 telemetry = {show_telemetry}
 tray = {show_tray}
 tray_icon_style = "{tray_style_str}"    # "chevron", "dots", "grid", or "minimal"
+power_icon_style = "{power_style_str}"  # "classic", "bolt", "ring", or "minimal"
 ai_limits = {show_ai_limits}
 clock_24h = {clock_24h}
 clock_show_seconds = {clock_sec}
@@ -1455,6 +1624,20 @@ auto_switch_profiles = {auto_prof}
 source = "{escaped_source}"
 label = "{escaped_label}"
 poll_interval_secs = {poll}
+
+[v1_tools]
+clipboard_history_enabled = {clip_en}
+clipboard_win_v_hotkey = {clip_winv}
+live_search_tools_enabled = {live_tools}
+calendar_ics_url = "{escaped_ics}"
+calendar_provider = "{cal_prov_str}"
+
+[hub]
+show_controls_shard = {show_ctrl}
+controls_second_slider = "{slider2_str}"
+pill_hub_expanded = {hub_exp}
+pill_show_todo_tab = {show_todo}
+pill_show_calendar = {show_cal}
 {mon_shards_block}"#,
         target_mon = cfg.target_monitor,
         edge_margin = cfg.edge_margin,
@@ -1474,6 +1657,7 @@ poll_interval_secs = {poll}
         stiff = cfg.custom_stiffness,
         damp = cfg.custom_damping,
         lift = cfg.hover_lift,
+        respect_os_rm = cfg.respect_os_reduced_motion,
         show_search = cfg.show_search_shard,
         show_apps = cfg.show_apps,
         show_pill = cfg.show_pill,
@@ -1504,5 +1688,79 @@ poll_interval_secs = {poll}
         edit_snap_px = cfg.edit_mode_snap_px,
         auto_prof = cfg.auto_switch_profiles,
         poll = cfg.ai_poll_interval_secs,
+        clip_en = cfg.clipboard_history_enabled,
+        clip_winv = cfg.clipboard_win_v_hotkey,
+        live_tools = cfg.live_search_tools_enabled,
+        show_ctrl = cfg.show_controls_shard,
+        hub_exp = cfg.pill_hub_expanded,
+        show_todo = cfg.pill_show_todo_tab,
+        show_cal = cfg.pill_show_calendar,
     )
+}
+
+/// Lightweight damped harmonic oscillator matching `bloodshard_core/motion.blood`'s `Spring`
+/// for smooth GPU reveal animations on host overlays (Context Menu, Window Preview Strip,
+/// Bar Popovers, and the Motion Studio Live Preview).
+#[derive(Debug, Clone, Copy)]
+pub struct UiSpring {
+    pub position: f32,
+    pub velocity: f32,
+    pub target: f32,
+    pub stiffness: f32,
+    pub damping: f32,
+}
+
+impl UiSpring {
+    pub const fn new(initial: f32) -> Self {
+        Self {
+            position: initial,
+            velocity: 0.0,
+            target: initial,
+            stiffness: 240.0,
+            damping: 26.0,
+        }
+    }
+
+    pub fn set_params(&mut self, stiffness: f32, damping: f32) {
+        self.stiffness = stiffness.clamp(40.0, 1200.0);
+        self.damping = damping.clamp(5.0, 100.0);
+    }
+
+    pub fn snap(&mut self, value: f32) {
+        self.position = value;
+        self.target = value;
+        self.velocity = 0.0;
+    }
+
+    pub fn impulse(&mut self, dv: f32) {
+        self.velocity += dv;
+    }
+
+    pub fn is_settled(&self) -> bool {
+        (self.target - self.position).abs() <= 0.001 && self.velocity.abs() <= 0.008
+    }
+
+    pub fn step(&mut self, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        if self.is_settled() {
+            self.position = self.target;
+            self.velocity = 0.0;
+            return;
+        }
+        let mut rem = dt.min(0.05);
+        while rem > 0.0 {
+            let h = rem.min(0.004);
+            let disp = self.position - self.target;
+            let accel = (-self.stiffness * disp) - (self.damping * self.velocity);
+            self.velocity += accel * h;
+            self.position += self.velocity * h;
+            rem -= h;
+        }
+        if self.is_settled() {
+            self.position = self.target;
+            self.velocity = 0.0;
+        }
+    }
 }

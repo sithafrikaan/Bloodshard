@@ -93,6 +93,21 @@ pub fn detect_game_focus(own_hwnds: &[HWND]) -> GameFocusState {
         None
     };
 
+    // Never treat browsers or normal desktop apps as fullscreen games even if hardware video
+    // playback briefly reports QUNS_RUNNING_D3D_FULL_SCREEN or QUNS_BUSY!
+    let fg_exe_path = if fg_is_valid_external {
+        get_hwnd_exe_path(fg)
+    } else {
+        None
+    };
+    if let Some(ref p) = fg_exe_path {
+        let norm = p.replace('/', "\\").to_ascii_lowercase();
+        let file_name = norm.rsplit('\\').next().unwrap_or(norm.as_str());
+        if is_excluded_non_game_exe(file_name) {
+            return GameFocusState::none("desktop_browser_or_app");
+        }
+    }
+
     // 1. Check OS user notification state (exclusive Direct3D fullscreen / presentation busy)
     let quns = unsafe { SHQueryUserNotificationState().ok() };
     if matches!(quns, Some(QUNS_RUNNING_D3D_FULL_SCREEN)) {
@@ -144,15 +159,7 @@ pub fn detect_game_focus(own_hwnds: &[HWND]) -> GameFocusState {
         return GameFocusState::none("shell_or_desktop");
     }
 
-    let exe_path = get_hwnd_exe_path(fg);
-    if let Some(ref p) = exe_path {
-        let norm = p.replace('/', "\\").to_ascii_lowercase();
-        let file_name = norm.rsplit('\\').next().unwrap_or(norm.as_str());
-        // Browsers & normal productivity apps must NEVER hide BloodShard pills!
-        if is_excluded_non_game_exe(file_name) {
-            return GameFocusState::none("desktop_browser_or_app");
-        }
-    }
+    let exe_path = fg_exe_path;
 
     let borderless_fs = is_window_covering_monitor(fg);
     let game_path = exe_path

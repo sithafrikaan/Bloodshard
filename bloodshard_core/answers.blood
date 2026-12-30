@@ -1,0 +1,855 @@
+namespace bloodshard_core.answers
+
+// Pure-Blood Instant Answers: World Timezones, Date Math, Expanded Units & OKLCH/HSL/RGB/HEX Color Science.
+
+@derive(Show)
+pub struct AnswerResult {
+    pub matched: bool
+    pub badge: str
+    pub title: str
+    pub subtitle: str
+    pub copy_value: str
+}
+
+pub fn AnswerResult.none() -> AnswerResult {
+    AnswerResult {
+        matched: false,
+        badge: "",
+        title: "",
+        subtitle: "",
+        copy_value: "",
+    }
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn to_lower_b(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn trim_s(s: str) -> str {
+    let sb = std.bytes.of_str(s)
+    let n = sb.len()
+    let a = 0u64
+    while a < n && is_ws(sb[a]) { a = a + 1u64 }
+    let b = n
+    while b > a && is_ws(sb[b - 1u64]) { b = b - 1u64 }
+    s[a..b]
+}
+
+priv fn to_lower_str(s: str) -> str {
+    let sb = std.bytes.of_str(s)
+    let out: Vec<u8> = []
+    let i = 0u64
+    while i < sb.len() {
+        out.push(to_lower_b(sb[i]))
+        i = i + 1u64
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+priv fn starts_with(s: str, prefix: str) -> bool {
+    let sb = std.bytes.of_str(s)
+    let pb = std.bytes.of_str(prefix)
+    if pb.len() > sb.len() { return false }
+    let i = 0u64
+    while i < pb.len() {
+        if sb[i] != pb[i] { return false }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn find_sub(hay: str, needle: str) -> i64 {
+    let hb = std.bytes.of_str(hay)
+    let nb = std.bytes.of_str(needle)
+    let hl = hb.len()
+    let nl = nb.len()
+    if nl == 0u64 || nl > hl { return -1i64 }
+    let i = 0u64
+    let limit = hl - nl
+    while i <= limit {
+        let j = 0u64
+        let ok = true
+        while j < nl {
+            if hb[i + j] != nb[j] {
+                ok = false
+                break
+            }
+            j = j + 1u64
+        }
+        if ok { return i.to_i64() }
+        i = i + 1u64
+    }
+    -1i64
+}
+
+priv fn parse_i32_simple(s: str) -> (bool, i32) {
+    let t = trim_s(s)
+    let tb = std.bytes.of_str(t)
+    if tb.len() == 0u64 { return (false, 0i32) }
+    let i = 0u64
+    let neg = false
+    if tb[0u64] == 45u8 {
+        neg = true
+        i = 1u64
+    } else if tb[0u64] == 43u8 {
+        i = 1u64
+    }
+    if i >= tb.len() { return (false, 0i32) }
+    let val = 0i64
+    while i < tb.len() {
+        let c = tb[i]
+        if c < 48u8 || c > 57u8 { return (false, 0i32) }
+        val = val * 10i64 + (c - 48u8).to_i64()
+        if val > 2000000000i64 { return (false, 0i32) }
+        i = i + 1u64
+    }
+    let res = if neg { -val } else { val }
+    (true, res.to_i32())
+}
+
+priv fn parse_f64_simple(s: str) -> (bool, f64) {
+    let t = trim_s(s)
+    let tb = std.bytes.of_str(t)
+    if tb.len() == 0u64 { return (false, 0.0) }
+    let i = 0u64
+    let neg = false
+    if tb[0u64] == 45u8 {
+        neg = true
+        i = 1u64
+    } else if tb[0u64] == 43u8 {
+        i = 1u64
+    }
+    let whole: f64 = 0.0
+    let frac: f64 = 0.0
+    let div: f64 = 1.0
+    let seen_dot = false
+    let digits = 0u32
+    while i < tb.len() {
+        let c = tb[i]
+        if c >= 48u8 && c <= 57u8 {
+            let d = (c - 48u8).to_f64()
+            if !seen_dot {
+                whole = whole * 10.0 + d
+            } else {
+                div = div * 10.0
+                frac = frac + d / div
+            }
+            digits = digits + 1u32
+        } else if c == 46u8 && !seen_dot {
+            seen_dot = true
+        } else if c == 44u8 && !seen_dot {
+            // allow thousands commas like 1,000
+        } else {
+            return (false, 0.0)
+        }
+        i = i + 1u64
+    }
+    if digits == 0u32 { return (false, 0.0) }
+    let v = whole + frac
+    (true, if neg { -v } else { v })
+}
+
+priv fn fmt_2d(v: i32) -> str {
+    let av = if v < 0i32 { -v } else { v }
+    if av < 10i32 { "0$av" } else { "$av" }
+}
+
+priv fn fmt_f64_clean(v: f64, decimals: i32) -> str {
+    let neg = v < 0.0
+    let av = if neg { -v } else { v }
+    let sign = if neg { "-" } else { "" }
+    if decimals <= 0i32 {
+        let w = (av + 0.5).to_u64()
+        return "$sign$w"
+    }
+    if decimals == 1i32 {
+        let sc = (av * 10.0 + 0.5).to_u64()
+        let w = sc / 10u64
+        let f = sc % 10u64
+        return "$sign$w.$f"
+    }
+    if decimals == 2i32 {
+        let sc = (av * 100.0 + 0.5).to_u64()
+        let w = sc / 100u64
+        let f = sc % 100u64
+        if f == 0u64 { return "$sign$w" }
+        if f % 10u64 == 0u64 {
+            let f1 = f / 10u64
+            return "$sign$w.$f1"
+        }
+        let pad = if f < 10u64 { "0" } else { "" }
+        return "$sign$w.$pad$f"
+    }
+    let sc = (av * 1000.0 + 0.5).to_u64()
+    let w = sc / 1000u64
+    let f = sc % 1000u64
+    let pad = if f < 10u64 { "00" } else if f < 100u64 { "0" } else { "" }
+    "$sign$w.$pad$f"
+}
+
+// ============================================================================
+// Calendar Math (Howard Hinnant civil-from-days / days-from-civil)
+// ============================================================================
+
+/// Returns days since 1970-01-01 for Gregorian date (y, m, d).
+pub fn days_from_civil(y_in: i32, m_in: i32, d_in: i32) -> i64 {
+    let y = (if m_in <= 2i32 { y_in - 1i32 } else { y_in }).to_i64()
+    let m = m_in.to_i64()
+    let d = d_in.to_i64()
+    let era = if y >= 0i64 { y / 400i64 } else { (y - 399i64) / 400i64 }
+    let yoe = y - era * 400i64
+    let mp = if m > 2i64 { m - 3i64 } else { m + 9i64 }
+    let doy = (153i64 * mp + 2i64) / 5i64 + d - 1i64
+    let doe = yoe * 365i64 + yoe / 4i64 - yoe / 100i64 + doy
+    era * 146097i64 + doe - 719468i64
+}
+
+/// Converts days since 1970-01-01 back to (year, month, day).
+pub fn civil_from_days(z_in: i64) -> (i32, i32, i32) {
+    let z = z_in + 719468i64
+    let era = if z >= 0i64 { z / 146097i64 } else { (z - 146096i64) / 146097i64 }
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let d = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let y_out = if m <= 2i64 { y + 1i64 } else { y }
+    (y_out.to_i32(), m.to_i32(), d.to_i32())
+}
+
+/// Returns weekday name (0=Sunday..6=Saturday; 1970-01-01 was Thursday=4).
+pub fn weekday_name(days: i64) -> str {
+    let rem = ((days + 4i64) % 7i64 + 7i64) % 7i64
+    match rem {
+        0i64 => "Sunday",
+        1i64 => "Monday",
+        2i64 => "Tuesday",
+        3i64 => "Wednesday",
+        4i64 => "Thursday",
+        5i64 => "Friday",
+        _ => "Saturday",
+    }
+}
+
+priv fn month_name(m: i32) -> str {
+    match m {
+        1i32 => "Jan",
+        2i32 => "Feb",
+        3i32 => "Mar",
+        4i32 => "Apr",
+        5i32 => "May",
+        6i32 => "Jun",
+        7i32 => "Jul",
+        8i32 => "Aug",
+        9i32 => "Sep",
+        10i32 => "Oct",
+        11i32 => "Nov",
+        _ => "Dec",
+    }
+}
+
+priv fn parse_month_name(tok: str) -> i32 {
+    let t = to_lower_str(trim_s(tok))
+    if t == "jan" || t == "january" { return 1i32 }
+    if t == "feb" || t == "february" { return 2i32 }
+    if t == "mar" || t == "march" { return 3i32 }
+    if t == "apr" || t == "april" { return 4i32 }
+    if t == "may" { return 5i32 }
+    if t == "jun" || t == "june" { return 6i32 }
+    if t == "jul" || t == "july" { return 7i32 }
+    if t == "aug" || t == "august" { return 8i32 }
+    if t == "sep" || t == "sept" || t == "september" { return 9i32 }
+    if t == "oct" || t == "october" { return 10i32 }
+    if t == "nov" || t == "november" { return 11i32 }
+    if t == "dec" || t == "december" { return 12i32 }
+    0i32
+}
+
+// ============================================================================
+// World Timezone Lookup (offset in minutes from UTC + display label)
+// ============================================================================
+
+priv fn lookup_timezone(raw: str) -> (bool, i32, str) {
+    let t = to_lower_str(trim_s(raw))
+    if t == "utc" || t == "gmt" || t == "z" || t == "london" || t == "uk" {
+        return (true, 0i32, "UTC / London")
+    }
+    if t == "bst" { return (true, 60i32, "BST (UTC+1)") }
+    if t == "cet" || t == "paris" || t == "berlin" || t == "amsterdam" || t == "madrid" || t == "rome" {
+        return (true, 60i32, "CET / Europe")
+    }
+    if t == "cest" { return (true, 120i32, "CEST (UTC+2)") }
+    if t == "sast" || t == "johannesburg" || t == "joburg" || t == "cape town" || t == "capetown" || t == "sa" || t == "cat" {
+        return (true, 120i32, "SAST / South Africa")
+    }
+    if t == "eet" || t == "cairo" || t == "athens" || t == "helsinki" {
+        return (true, 120i32, "EET (UTC+2)")
+    }
+    if t == "msk" || t == "moscow" || t == "istanbul" || t == "trt" {
+        return (true, 180i32, "UTC+3")
+    }
+    if t == "dubai" || t == "gst" || t == "uae" {
+        return (true, 240i32, "GST / Dubai")
+    }
+    if t == "ist" || t == "india" || t == "mumbai" || t == "delhi" || t == "bangalore" {
+        return (true, 330i32, "IST / India")
+    }
+    if t == "bangkok" || t == "ict" || t == "jakarta" {
+        return (true, 420i32, "ICT (UTC+7)")
+    }
+    if t == "sgt" || t == "singapore" || t == "hkt" || t == "hong kong" || t == "beijing" || t == "shanghai" || t == "perth" || t == "awst" {
+        return (true, 480i32, "SGT / UTC+8")
+    }
+    if t == "jst" || t == "tokyo" || t == "japan" || t == "kst" || t == "seoul" || t == "korea" {
+        return (true, 540i32, "JST / Tokyo")
+    }
+    if t == "aest" || t == "sydney" || t == "melbourne" || t == "brisbane" {
+        return (true, 600i32, "AEST / Sydney")
+    }
+    if t == "aedt" { return (true, 660i32, "AEDT (UTC+11)") }
+    if t == "nzst" || t == "auckland" || t == "nz" {
+        return (true, 720i32, "NZST / Auckland")
+    }
+    if t == "est" || t == "nyc" || t == "new york" || t == "ny" || t == "toronto" || t == "miami" || t == "et" {
+        return (true, -300i32, "EST / New York")
+    }
+    if t == "edt" { return (true, -240i32, "EDT (UTC-4)") }
+    if t == "cst" || t == "chicago" || t == "dallas" || t == "austin" || t == "ct" {
+        return (true, -360i32, "CST / Chicago")
+    }
+    if t == "cdt" { return (true, -300i32, "CDT (UTC-5)") }
+    if t == "mst" || t == "denver" || t == "phoenix" || t == "mt" {
+        return (true, -420i32, "MST / Denver")
+    }
+    if t == "mdt" { return (true, -360i32, "MDT (UTC-6)") }
+    if t == "pst" || t == "la" || t == "los angeles" || t == "sf" || t == "san francisco" || t == "seattle" || t == "vancouver" || t == "pt" {
+        return (true, -480i32, "PST / Pacific")
+    }
+    if t == "pdt" { return (true, -420i32, "PDT (UTC-7)") }
+    if t == "hst" || t == "hawaii" || t == "honolulu" {
+        return (true, -600i32, "HST / Hawaii")
+    }
+    if t == "brt" || t == "sao paulo" || t == "brazil" || t == "argentina" || t == "art" {
+        return (true, -180i32, "BRT (UTC-3)")
+    }
+    (false, 0i32, "")
+}
+
+priv fn fmt_time_hm(total_mins_raw: i32) -> (str, str, i32) {
+    let m = total_mins_raw
+    let day_delta = 0i32
+    while m < 0i32 {
+        m = m + 1440i32
+        day_delta = day_delta - 1i32
+    }
+    while m >= 1440i32 {
+        m = m - 1440i32
+        day_delta = day_delta + 1i32
+    }
+    let h24 = m / 60i32
+    let min = m % 60i32
+    let t24 = "${fmt_2d(h24)}:${fmt_2d(min)}"
+    let ampm = if h24 < 12i32 { "AM" } else { "PM" }
+    let h12 = if h24 == 0i32 { 12i32 } else if h24 > 12i32 { h24 - 12i32 } else { h24 }
+    let t12 = "$h12:${fmt_2d(min)} $ampm"
+    (t24, t12, day_delta)
+}
+
+priv fn fmt_utc_offset(off_min: i32) -> str {
+    let sign = if off_min >= 0i32 { "+" } else { "-" }
+    let am = if off_min < 0i32 { -off_min } else { off_min }
+    let h = am / 60i32
+    let m = am % 60i32
+    if m == 0i32 { "UTC$sign$h" } else { "UTC$sign$h:${fmt_2d(m)}" }
+}
+
+priv fn parse_clock_token(raw: str) -> (bool, i32) {
+    let s = to_lower_str(trim_s(raw))
+    let sb = std.bytes.of_str(s)
+    let n = sb.len()
+    if n == 0u64 { return (false, 0i32) }
+    let am = false
+    let pm = false
+    let core = s
+    if n >= 2u64 && sb[n - 2u64] == 97u8 && sb[n - 1u64] == 109u8 {
+        am = true
+        core = trim_s(s[0u64..(n - 2u64)])
+    } else if n >= 2u64 && sb[n - 2u64] == 112u8 && sb[n - 1u64] == 109u8 {
+        pm = true
+        core = trim_s(s[0u64..(n - 2u64)])
+    }
+    let colon = find_sub(core, ":")
+    let h = 0i32
+    let m = 0i32
+    if colon >= 0i64 {
+        let cu = colon.to_u64()
+        let (ok_h, hv) = parse_i32_simple(core[0u64..cu])
+        let (ok_m, mv) = parse_i32_simple(core[(cu + 1u64)..core.len()])
+        if !ok_h || !ok_m { return (false, 0i32) }
+        h = hv
+        m = mv
+    } else {
+        if !am && !pm { return (false, 0i32) }
+        let (ok_h, hv) = parse_i32_simple(core)
+        if !ok_h { return (false, 0i32) }
+        h = hv
+        m = 0i32
+    }
+    if m < 0i32 || m > 59i32 { return (false, 0i32) }
+    if am {
+        if h < 1i32 || h > 12i32 { return (false, 0i32) }
+        if h == 12i32 { h = 0i32 }
+    } else if pm {
+        if h < 1i32 || h > 12i32 { return (false, 0i32) }
+        if h != 12i32 { h = h + 12i32 }
+    } else {
+        if h < 0i32 || h > 23i32 { return (false, 0i32) }
+    }
+    (true, h * 60i32 + m)
+}
+
+priv fn eval_timezone(q_lower: str, utc_hour: i32, utc_min: i32) -> AnswerResult {
+    // Pattern 1: "now in <tz>" / "time in <tz>"
+    let target = ""
+    if starts_with(q_lower, "now in ") {
+        target = trim_s(q_lower[7u64..q_lower.len()])
+    } else if starts_with(q_lower, "time in ") {
+        target = trim_s(q_lower[8u64..q_lower.len()])
+    }
+    if !target.is_empty() {
+        let (ok, off, label) = lookup_timezone(target)
+        if ok {
+            let utc_m = utc_hour * 60i32 + utc_min
+            let (t24, t12, delta) = fmt_time_hm(utc_m + off)
+            let day_note = if delta > 0i32 { " (+1 day)" } else if delta < 0i32 { " (-1 day)" } else { "" }
+            return AnswerResult {
+                matched: true,
+                badge: "TIME",
+                title: "$t24  ($t12)$day_note",
+                subtitle: "$label · ${fmt_utc_offset(off)}",
+                copy_value: t24,
+            }
+        }
+    }
+
+    // Pattern 2: "<time> <tz1> in/to <tz2>" (e.g. "3pm pst in gmt", "14:30 est to tokyo")
+    let sep_pos = find_sub(q_lower, " in ")
+    let sep_len = 4u64
+    if sep_pos < 0i64 {
+        sep_pos = find_sub(q_lower, " to ")
+        sep_len = 4u64
+    }
+    if sep_pos > 2i64 {
+        let sp = sep_pos.to_u64()
+        let left = trim_s(q_lower[0u64..sp])
+        let right = trim_s(q_lower[(sp + sep_len)..q_lower.len()])
+        let (ok_dst, dst_off, dst_label) = lookup_timezone(right)
+        if ok_dst {
+            let sp_left = find_sub(left, " ")
+            if sp_left > 0i64 {
+                let lu = sp_left.to_u64()
+                let time_tok = trim_s(left[0u64..lu])
+                let tz1_tok = trim_s(left[(lu + 1u64)..left.len()])
+                let (ok_t, src_mins) = parse_clock_token(time_tok)
+                let (ok_src, src_off, src_label) = lookup_timezone(tz1_tok)
+                if ok_t && ok_src {
+                    let dst_mins = src_mins - src_off + dst_off
+                    let (t24, t12, delta) = fmt_time_hm(dst_mins)
+                    let day_note = if delta > 0i32 { " (next day)" } else if delta < 0i32 { " (prev day)" } else { "" }
+                    return AnswerResult {
+                        matched: true,
+                        badge: "TIMEZONE",
+                        title: "$t24  ($t12)$day_note",
+                        subtitle: "$src_label → $dst_label (${fmt_utc_offset(dst_off)})",
+                        copy_value: t24,
+                    }
+                }
+            }
+        }
+    }
+    AnswerResult.none()
+}
+
+// ============================================================================
+// Date Math ("days until dec 25", "3 weeks from today", "10 days ago", "today")
+// ============================================================================
+
+priv fn eval_date_math(q_lower: str, y: i32, m: i32, d: i32) -> AnswerResult {
+    let today_days = days_from_civil(y, m, d)
+    if q_lower == "today" || q_lower == "date" {
+        let wd = weekday_name(today_days)
+        let iso = "$y-${fmt_2d(m)}-${fmt_2d(d)}"
+        return AnswerResult {
+            matched: true,
+            badge: "DATE",
+            title: "$wd, $d ${month_name(m)} $y",
+            subtitle: "ISO-8601: $iso",
+            copy_value: iso,
+        }
+    }
+
+    if starts_with(q_lower, "days until ") {
+        let rest = trim_s(q_lower[11u64..q_lower.len()])
+        // Try YYYY-MM-DD
+        let dash1 = find_sub(rest, "-")
+        if dash1 == 4i64 && rest.len() >= 10u64 {
+            let (ok_y, ty) = parse_i32_simple(rest[0u64..4u64])
+            let (ok_m, tm) = parse_i32_simple(rest[5u64..7u64])
+            let (ok_d, td) = parse_i32_simple(rest[8u64..10u64])
+            if ok_y && ok_m && ok_d && tm >= 1i32 && tm <= 12i32 && td >= 1i32 && td <= 31i32 {
+                let target_days = days_from_civil(ty, tm, td)
+                let diff = target_days - today_days
+                let wd = weekday_name(target_days)
+                return AnswerResult {
+                    matched: true,
+                    badge: "DATE",
+                    title: "$diff days",
+                    subtitle: "Until $wd, $td ${month_name(tm)} $ty",
+                    copy_value: "$diff",
+                }
+            }
+        }
+        // Try "<month> <day>" (e.g. "dec 25")
+        let sp = find_sub(rest, " ")
+        if sp > 0i64 {
+            let su = sp.to_u64()
+            let tm = parse_month_name(rest[0u64..su])
+            let (ok_d, td) = parse_i32_simple(rest[(su + 1u64)..rest.len()])
+            if tm >= 1i32 && ok_d && td >= 1i32 && td <= 31i32 {
+                let ty = y
+                let target_days = days_from_civil(ty, tm, td)
+                if target_days < today_days {
+                    ty = ty + 1i32
+                    target_days = days_from_civil(ty, tm, td)
+                }
+                let diff = target_days - today_days
+                let wd = weekday_name(target_days)
+                return AnswerResult {
+                    matched: true,
+                    badge: "DATE",
+                    title: "$diff days",
+                    subtitle: "Until $wd, $td ${month_name(tm)} $ty",
+                    copy_value: "$diff",
+                }
+            }
+        }
+    }
+
+    // "<N> days/weeks from today" or "<N> days/weeks ago"
+    let from_pos = find_sub(q_lower, " from today")
+    let ago_pos = find_sub(q_lower, " ago")
+    let head = ""
+    let sign = 1i64
+    if from_pos > 0i64 {
+        head = trim_s(q_lower[0u64..from_pos.to_u64()])
+        sign = 1i64
+    } else if ago_pos > 0i64 {
+        head = trim_s(q_lower[0u64..ago_pos.to_u64()])
+        sign = -1i64
+    }
+    if !head.is_empty() {
+        let sp = find_sub(head, " ")
+        if sp > 0i64 {
+            let su = sp.to_u64()
+            let (ok_n, n_val) = parse_i32_simple(head[0u64..su])
+            let unit = trim_s(head[(su + 1u64)..head.len()])
+            if ok_n {
+                let mult = 0i64
+                if unit == "day" || unit == "days" || unit == "d" { mult = 1i64 }
+                if unit == "week" || unit == "weeks" || unit == "w" { mult = 7i64 }
+                if unit == "month" || unit == "months" { mult = 30i64 }
+                if mult > 0i64 {
+                    let target = today_days + sign * n_val.to_i64() * mult
+                    let (ry, rm, rd) = civil_from_days(target)
+                    let wd = weekday_name(target)
+                    let iso = "$ry-${fmt_2d(rm)}-${fmt_2d(rd)}"
+                    return AnswerResult {
+                        matched: true,
+                        badge: "DATE",
+                        title: "$wd, $rd ${month_name(rm)} $ry",
+                        subtitle: "ISO-8601: $iso",
+                        copy_value: iso,
+                    }
+                }
+            }
+        }
+    }
+
+    AnswerResult.none()
+}
+
+// ============================================================================
+// Expanded Unit Conversions (Bandwidth, Data, Length, Mass, Temp, FPS/ms)
+// ============================================================================
+
+/// Returns (dimension_id, factor_to_base, canonical_label).
+/// dims: 1=bits/s, 2=bytes, 3=meters, 4=grams, 5=temp, 6=fps_ms
+priv fn lookup_unit(raw: str) -> (i32, f64, str) {
+    let u = to_lower_str(trim_s(raw))
+    // Bandwidth (base = bps)
+    if u == "bps" { return (1i32, 1.0, "bps") }
+    if u == "kbps" { return (1i32, 1000.0, "Kbps") }
+    if u == "mbps" { return (1i32, 1000000.0, "Mbps") }
+    if u == "gbps" { return (1i32, 1000000000.0, "Gbps") }
+    if u == "kb/s" || u == "kbs" { return (1i32, 8000.0, "KB/s") }
+    if u == "mb/s" || u == "mbs" { return (1i32, 8000000.0, "MB/s") }
+    if u == "gb/s" || u == "gbs" { return (1i32, 8000000000.0, "GB/s") }
+    // Data storage (base = bytes)
+    if u == "b" || u == "byte" || u == "bytes" { return (2i32, 1.0, "B") }
+    if u == "kb" { return (2i32, 1000.0, "KB") }
+    if u == "kib" { return (2i32, 1024.0, "KiB") }
+    if u == "mb" { return (2i32, 1000000.0, "MB") }
+    if u == "mib" { return (2i32, 1048576.0, "MiB") }
+    if u == "gb" { return (2i32, 1000000000.0, "GB") }
+    if u == "gib" { return (2i32, 1073741824.0, "GiB") }
+    if u == "tb" { return (2i32, 1000000000000.0, "TB") }
+    if u == "tib" { return (2i32, 1099511627776.0, "TiB") }
+    // Length (base = meters)
+    if u == "mm" { return (3i32, 0.001, "mm") }
+    if u == "cm" { return (3i32, 0.01, "cm") }
+    if u == "m" || u == "meter" || u == "meters" { return (3i32, 1.0, "m") }
+    if u == "km" || u == "kilometer" || u == "kilometers" { return (3i32, 1000.0, "km") }
+    if u == "in" || u == "inch" || u == "inches" { return (3i32, 0.0254, "in") }
+    if u == "ft" || u == "foot" || u == "feet" { return (3i32, 0.3048, "ft") }
+    if u == "yd" || u == "yard" || u == "yards" { return (3i32, 0.9144, "yd") }
+    if u == "mi" || u == "mile" || u == "miles" { return (3i32, 1609.344, "mi") }
+    // Mass (base = grams)
+    if u == "g" || u == "gram" || u == "grams" { return (4i32, 1.0, "g") }
+    if u == "kg" || u == "kilogram" || u == "kilograms" { return (4i32, 1000.0, "kg") }
+    if u == "oz" || u == "ounce" || u == "ounces" { return (4i32, 28.349523125, "oz") }
+    if u == "lb" || u == "lbs" || u == "pound" || u == "pounds" { return (4i32, 453.59237, "lb") }
+    // Temperature (special dim 5: factor encodes scale 1=C, 2=F, 3=K)
+    if u == "c" || u == "celsius" || u == "degc" { return (5i32, 1.0, "°C") }
+    if u == "f" || u == "fahrenheit" || u == "degf" { return (5i32, 2.0, "°F") }
+    if u == "k" || u == "kelvin" { return (5i32, 3.0, "K") }
+    // Frame time <-> FPS (special dim 6: 1=fps, 2=ms)
+    if u == "fps" || u == "hz" { return (6i32, 1.0, "FPS") }
+    if u == "ms" { return (6i32, 2.0, "ms") }
+    (0i32, 0.0, "")
+}
+
+priv fn split_num_and_unit(left: str) -> (bool, f64, str) {
+    let t = trim_s(left)
+    let tb = std.bytes.of_str(t)
+    let n = tb.len()
+    let i = 0u64
+    if i < n && (tb[i] == 45u8 || tb[i] == 43u8) { i = i + 1u64 }
+    while i < n && ((tb[i] >= 48u8 && tb[i] <= 57u8) || tb[i] == 46u8 || tb[i] == 44u8) {
+        i = i + 1u64
+    }
+    if i == 0u64 || i >= n { return (false, 0.0, "") }
+    let (ok, val) = parse_f64_simple(t[0u64..i])
+    if !ok { return (false, 0.0, "") }
+    (true, val, trim_s(t[i..n]).clone())
+}
+
+priv fn eval_unit_conversion(q_lower: str) -> AnswerResult {
+    let sep_pos = find_sub(q_lower, " to ")
+    if sep_pos < 0i64 {
+        sep_pos = find_sub(q_lower, " in ")
+    }
+    if sep_pos <= 0i64 {
+        return AnswerResult.none()
+    }
+    let sp = sep_pos.to_u64()
+    let left = trim_s(q_lower[0u64..sp]).clone()
+    let right = trim_s(q_lower[(sp + 4u64)..q_lower.len()]).clone()
+    let (ok_num, val, src_u_str) = split_num_and_unit(left)
+    if !ok_num || src_u_str.is_empty() || right.is_empty() {
+        return AnswerResult.none()
+    }
+    let (dim1, f1, lbl1) = lookup_unit(src_u_str)
+    let (dim2, f2, lbl2) = lookup_unit(right)
+    if dim1 == 0i32 || dim1 != dim2 {
+        return AnswerResult.none()
+    }
+
+    let out_val = 0.0
+    if dim1 == 5i32 {
+        // Temperature
+        let c = if f1 == 1.0 { val } else if f1 == 2.0 { (val - 32.0) * 5.0 / 9.0 } else { val - 273.15 }
+        out_val = if f2 == 1.0 { c } else if f2 == 2.0 { c * 9.0 / 5.0 + 32.0 } else { c + 273.15 }
+    } else if dim1 == 6i32 {
+        // FPS <-> ms frame time
+        if val <= 0.0001 { return AnswerResult.none() }
+        out_val = if f1 != f2 { 1000.0 / val } else { val }
+    } else {
+        out_val = val * f1 / f2
+    }
+
+    let fmt_in = fmt_f64_clean(val, 2i32)
+    let fmt_out = fmt_f64_clean(out_val, 2i32)
+    AnswerResult {
+        matched: true,
+        badge: "CONVERT",
+        title: "$fmt_out $lbl2",
+        subtitle: "$fmt_in $lbl1 = $fmt_out $lbl2 · Enter to copy",
+        copy_value: "$fmt_out $lbl2",
+    }
+}
+
+// ============================================================================
+// OKLCH / HSL / RGB / HEX Color Science (Pure-Blood Newton-Raphson cbrt & atan2)
+// ============================================================================
+
+priv fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+priv fn sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    let g = if x > 1.0 { x * 0.5 } else { 1.0 }
+    let i = 0i32
+    while i < 16i32 {
+        g = 0.5 * (g + x / g)
+        i = i + 1i32
+    }
+    g
+}
+
+priv fn cbrt_f64(x: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    let neg = x < 0.0
+    let ax = if neg { -x } else { x }
+    let g = if ax > 1.0 { ax / 3.0 } else { 0.5 }
+    let i = 0i32
+    while i < 18i32 {
+        g = (2.0 * g + ax / (g * g)) / 3.0
+        i = i + 1i32
+    }
+    if neg { -g } else { g }
+}
+
+/// Fast, accurate pure-Blood atan2 in degrees [0, 360).
+priv fn atan2_deg(y: f64, x: f64) -> f64 {
+    if x == 0.0 && y == 0.0 { return 0.0 }
+    let pi = 3.141592653589793
+    let ax = abs_f64(x)
+    let ay = abs_f64(y)
+    let mn = if ax < ay { ax } else { ay }
+    let mx = if ax > ay { ax } else { ay }
+    let a = mn / mx
+    let s = a * a
+    let r = ((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * a + a
+    if ay > ax { r = 1.57079637 - r }
+    if x < 0.0 { r = pi - r }
+    if y < 0.0 { r = -r }
+    let deg = r * (180.0 / pi)
+    if deg < 0.0 { deg = deg + 360.0 }
+    deg
+}
+
+/// Accurate sRGB [0..1] -> Linear RGB transfer function (piecewise approximation of pow 2.4).
+priv fn srgb_to_linear(c: f64) -> f64 {
+    if c <= 0.04045 {
+        return c / 12.92
+    }
+    let u = (c + 0.055) / 1.055
+    // u^2.4 = u^2 * (u^2)^(0.2) — compute u^0.4 via exp/ln not needed: u^2 * cbrt(u) * (u^0.0667)
+    // Better: 5th-root Newton-Raphson for u^(1/5), then u^2 * (u^(1/5))^2 = u^2.4 EXACT!
+    let g = if u > 0.1 { u } else { 0.5 }
+    let i = 0i32
+    while i < 16i32 {
+        let g4 = g * g * g * g
+        g = (4.0 * g + u / g4) * 0.2
+        i = i + 1i32
+    }
+    u * u * g * g
+}
+
+/// Converts sRGB (r, g, b) to OKLCH (L in 0..1, C in 0..0.4, H in 0..360).
+pub fn rgb_to_oklch(r8: u8, g8: u8, b8: u8) -> (f64, f64, f64) {
+    let r = srgb_to_linear(r8.to_f64() / 255.0)
+    let g = srgb_to_linear(g8.to_f64() / 255.0)
+    let b = srgb_to_linear(b8.to_f64() / 255.0)
+
+    let l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    let m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    let s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+
+    let l_ = cbrt_f64(l)
+    let m_ = cbrt_f64(m)
+    let s_ = cbrt_f64(s)
+
+    let ok_l = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
+    let ok_a = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+    let ok_b = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+
+    let c = sqrt_f64(ok_a * ok_a + ok_b * ok_b)
+    let h = if c < 0.0002 { 0.0 } else { atan2_deg(ok_b, ok_a) }
+    (ok_l, c, h)
+}
+
+priv fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 { (b - 48u8).to_i32() }
+    else if b >= 65u8 && b <= 70u8 { (b - 55u8).to_i32() }
+    else if b >= 97u8 && b <= 102u8 { (b - 87u8).to_i32() }
+    else { -1i32 }
+}
+
+priv fn eval_oklch_query(q_lower: str) -> AnswerResult {
+    // Triggered by "oklch #RRGGBB" or "color #RRGGBB" (bare "#RRGGBB" already shows BloodShard's color swatch)
+    let rest = ""
+    if starts_with(q_lower, "oklch ") {
+        rest = trim_s(q_lower[6u64..q_lower.len()])
+    } else if starts_with(q_lower, "color ") {
+        rest = trim_s(q_lower[6u64..q_lower.len()])
+    } else {
+        return AnswerResult.none()
+    }
+    let rb = std.bytes.of_str(rest)
+    if rb.len() == 7u64 && rb[0u64] == 35u8 {
+        let r1 = hex_val(rb[1u64])
+        let r2 = hex_val(rb[2u64])
+        let g1 = hex_val(rb[3u64])
+        let g2 = hex_val(rb[4u64])
+        let b1 = hex_val(rb[5u64])
+        let b2 = hex_val(rb[6u64])
+        if r1 >= 0i32 && r2 >= 0i32 && g1 >= 0i32 && g2 >= 0i32 && b1 >= 0i32 && b2 >= 0i32 {
+            let r8 = (r1 * 16i32 + r2).to_u8()
+            let g8 = (g1 * 16i32 + g2).to_u8()
+            let b8 = (b1 * 16i32 + b2).to_u8()
+            let (l, c, h) = rgb_to_oklch(r8, g8, b8)
+            let ok_str = "oklch(${fmt_f64_clean(l * 100.0, 1i32)}% ${fmt_f64_clean(c, 3i32)} ${fmt_f64_clean(h, 1i32)})"
+            return AnswerResult {
+                matched: true,
+                badge: "OKLCH",
+                title: ok_str.clone(),
+                subtitle: "rgb($r8, $g8, $b8) · Enter to copy CSS oklch()",
+                copy_value: ok_str,
+            }
+        }
+    }
+    AnswerResult.none()
+}
+
+/// Master Instant Answer evaluator called by Search Anything for every keystroke.
+pub fn eval_answer(
+    query: str,
+    utc_year: i32,
+    utc_month: i32,
+    utc_day: i32,
+    utc_hour: i32,
+    utc_min: i32,
+) -> AnswerResult {
+    let q = to_lower_str(trim_s(query))
+    if q.len() < 3u64 {
+        return AnswerResult.none()
+    }
+    let tz = eval_timezone(q, utc_hour, utc_min)
+    if tz.matched { return tz }
+
+    let dm = eval_date_math(q, utc_year, utc_month, utc_day)
+    if dm.matched { return dm }
+
+    let okc = eval_oklch_query(q)
+    if okc.matched { return okc }
+
+    eval_unit_conversion(q)
+}

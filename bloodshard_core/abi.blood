@@ -1,6 +1,6 @@
 namespace bloodshard_core.abi
 
-pub const BS_ABI_VERSION: u32 = 3u32
+pub const BS_ABI_VERSION: u32 = 4u32
 
 pub const BS_SHARD_APPS: u32 = 0u32
 pub const BS_SHARD_PILL: u32 = 1u32
@@ -40,6 +40,23 @@ pub struct BsRect {
     pub w: f32
     pub h: f32
     pub radius: f32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsPixelRect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct BsWindowSnapOut {
+    pub rect: BsPixelRect
+    pub snapped_x: u8
+    pub snapped_y: u8
+    pub _pad0: u8
+    pub _pad1: u8
 }
 
 @repr(C) @derive(Copy)
@@ -2292,4 +2309,210 @@ pub fn bs_pill_get_event_state(handle: u64, mut out_event: BsPillEventState) -> 
         1i32
     }
     res ?? 0i32
+}
+
+// ============================================================================
+// UltraDisplay Blood Engine Exports (v4): Virtual Splits, Snapping, Wallpaper & Triggers
+// ============================================================================
+
+@export("bs_display_zone_count")
+pub fn bs_display_zone_count(preset: u32) -> u32 {
+    if preset == 1u32 || preset == 2u32 || preset == 5u32 {
+        2u32
+    } else if preset == 3u32 || preset == 4u32 {
+        3u32
+    } else if preset == 6u32 {
+        4u32
+    } else {
+        1u32
+    }
+}
+
+@export("bs_display_get_zone")
+pub fn bs_display_get_zone(
+    work: BsPixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+    zone_index: u32,
+    mut out_zone: BsPixelRect,
+) -> i32 {
+    let w = bloodshard_core.display_engine.PixelRect.new(work.left, work.top, work.right, work.bottom)
+    let zones = bloodshard_core.display_engine.compute_virtual_zones(w, bar_edge, bar_inset_px, preset, padding_px)
+    let idx = zone_index.to_u64()
+    if idx >= zones.len() {
+        return 0i32
+    }
+    let z = zones[idx]
+    out_zone.left = z.left
+    out_zone.top = z.top
+    out_zone.right = z.right
+    out_zone.bottom = z.bottom
+    1i32
+}
+
+@export("bs_display_solve_snap")
+pub fn bs_display_solve_snap(
+    win: BsPixelRect,
+    work: BsPixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+    snap_dist_px: i32,
+    snap_monitor_edges: u8,
+    snap_virtual_splits: u8,
+    mut out_snap: BsWindowSnapOut,
+) -> i32 {
+    let wr = bloodshard_core.display_engine.PixelRect.new(win.left, win.top, win.right, win.bottom)
+    let mk = bloodshard_core.display_engine.PixelRect.new(work.left, work.top, work.right, work.bottom)
+    let res = bloodshard_core.display_engine.solve_window_snap(
+        wr,
+        mk,
+        bar_edge,
+        bar_inset_px,
+        preset,
+        padding_px,
+        snap_dist_px,
+        snap_monitor_edges != 0u8,
+        snap_virtual_splits != 0u8,
+    )
+    out_snap.rect.left = res.rect.left
+    out_snap.rect.top = res.rect.top
+    out_snap.rect.right = res.rect.right
+    out_snap.rect.bottom = res.rect.bottom
+    out_snap.snapped_x = bool_to_u8(res.snapped_x)
+    out_snap.snapped_y = bool_to_u8(res.snapped_y)
+    out_snap._pad0 = 0u8
+    out_snap._pad1 = 0u8
+    1i32
+}
+
+@export("bs_display_cycle_zone")
+pub fn bs_display_cycle_zone(
+    win: BsPixelRect,
+    work: BsPixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+    direction: i32,
+    mut out_rect: BsPixelRect,
+) -> i32 {
+    let wr = bloodshard_core.display_engine.PixelRect.new(win.left, win.top, win.right, win.bottom)
+    let mk = bloodshard_core.display_engine.PixelRect.new(work.left, work.top, work.right, work.bottom)
+    let z = bloodshard_core.display_engine.cycle_window_zone(
+        wr,
+        mk,
+        bar_edge,
+        bar_inset_px,
+        preset,
+        padding_px,
+        direction,
+    )
+    out_rect.left = z.left
+    out_rect.top = z.top
+    out_rect.right = z.right
+    out_rect.bottom = z.bottom
+    1i32
+}
+
+@export("bs_wallpaper_compute_rect")
+pub fn bs_wallpaper_compute_rect(
+    src_w: i32,
+    src_h: i32,
+    dst_w: i32,
+    dst_h: i32,
+    fit_mode: u32,
+    scale_pct: i32,
+    bezel_x: i32,
+    bezel_y: i32,
+    mut out_rect: BsPixelRect,
+) -> i32 {
+    let r = bloodshard_core.display_engine.compute_wallpaper_draw_rect(
+        src_w,
+        src_h,
+        dst_w,
+        dst_h,
+        fit_mode,
+        scale_pct,
+        bezel_x,
+        bezel_y,
+    )
+    out_rect.left = r.left
+    out_rect.top = r.top
+    out_rect.right = r.right
+    out_rect.bottom = r.bottom
+    1i32
+}
+
+@export("bs_trigger_matches")
+pub fn bs_trigger_matches(
+    proc_filter_bytes: [u8],
+    title_filter_bytes: [u8],
+    actual_proc_bytes: [u8],
+    actual_title_bytes: [u8],
+) -> u8 {
+    let pf = std.text.from_utf8_slice(proc_filter_bytes) ?? ""
+    let tf = std.text.from_utf8_slice(title_filter_bytes) ?? ""
+    let ap = std.text.from_utf8_slice(actual_proc_bytes) ?? ""
+    let at = std.text.from_utf8_slice(actual_title_bytes) ?? ""
+    bool_to_u8(bloodshard_core.display_engine.match_window_trigger(pf, tf, ap, at))
+}
+
+@export("bs_clip_should_exclude")
+pub fn bs_clip_should_exclude(proc_bytes: [u8], text_bytes: [u8]) -> u8 {
+    let p = std.text.from_utf8_slice(proc_bytes) ?? ""
+    let t = std.text.from_utf8_slice(text_bytes) ?? ""
+    bool_to_u8(bloodshard_core.clipboard.should_exclude_clip(p, t))
+}
+
+@export("bs_clip_classify")
+pub fn bs_clip_classify(text_bytes: [u8]) -> u32 {
+    let t = std.text.from_utf8_slice(text_bytes) ?? ""
+    bloodshard_core.clipboard.classify_clip(t)
+}
+
+@export("bs_clip_transform")
+pub fn bs_clip_transform(text_bytes: [u8], mode: u32, mut out_buf: [u8]) -> u32 {
+    let t = std.text.from_utf8_slice(text_bytes) ?? ""
+    let res = bloodshard_core.clipboard.transform_text(t, mode)
+    copy_str_to_buf(res, mut out_buf)
+}
+
+@export("bs_eval_answer")
+pub fn bs_eval_answer(
+    query_bytes: [u8],
+    utc_year: i32,
+    utc_month: i32,
+    utc_day: i32,
+    utc_hour: i32,
+    utc_min: i32,
+    mut out_buf: [u8],
+) -> u32 {
+    let q = std.text.from_utf8_slice(query_bytes) ?? ""
+    let r = bloodshard_core.answers.eval_answer(q, utc_year, utc_month, utc_day, utc_hour, utc_min)
+    if !r.matched {
+        return 0u32
+    }
+    let packed = "${r.badge}\t${r.title}\t${r.subtitle}\t${r.copy_value}"
+    copy_str_to_buf(packed, mut out_buf)
+}
+
+@export("bs_eval_devtool")
+pub fn bs_eval_devtool(
+    query_bytes: [u8],
+    now_unix: i64,
+    ent_hi: u64,
+    ent_lo: u64,
+    mut out_buf: [u8],
+) -> u32 {
+    let q = std.text.from_utf8_slice(query_bytes) ?? ""
+    let r = bloodshard_core.devtools.eval_devtool(q, now_unix, ent_hi, ent_lo)
+    if !r.matched {
+        return 0u32
+    }
+    let packed = "${r.badge}\t${r.title}\t${r.subtitle}\t${r.copy_value}"
+    copy_str_to_buf(packed, mut out_buf)
 }

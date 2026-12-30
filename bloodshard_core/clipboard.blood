@@ -1,0 +1,327 @@
+namespace bloodshard_core.clipboard
+
+/// Clipboard entry content categories.
+pub const CLIP_KIND_TEXT: u32 = 0u32
+pub const CLIP_KIND_LINK: u32 = 1u32
+pub const CLIP_KIND_COLOR: u32 = 2u32
+pub const CLIP_KIND_CODE: u32 = 3u32
+
+/// Clipboard text transform modes.
+pub const TRANSFORM_UPPER: u32 = 0u32
+pub const TRANSFORM_LOWER: u32 = 1u32
+pub const TRANSFORM_TRIM: u32 = 2u32
+pub const TRANSFORM_SINGLE_LINE: u32 = 3u32
+pub const TRANSFORM_JSON_PRETTY: u32 = 4u32
+
+priv fn to_lower_ascii_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+priv fn to_upper_ascii_byte(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 {
+        b - 32u8
+    } else {
+        b
+    }
+}
+
+priv fn is_ws_byte(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn is_hex_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 70u8)
+        || (b >= 97u8 && b <= 102u8)
+}
+
+priv fn contains_ci(haystack: str, needle: str) -> bool {
+    let hb = std.bytes.of_str(haystack)
+    let nb = std.bytes.of_str(needle)
+    let hl = hb.len()
+    let nl = nb.len()
+    if nl == 0u64 {
+        return true
+    }
+    if nl > hl {
+        return false
+    }
+    let i = 0u64
+    let limit = hl - nl
+    while i <= limit {
+        let j = 0u64
+        let ok = true
+        while j < nl {
+            if to_lower_ascii_byte(hb[i + j]) != to_lower_ascii_byte(nb[j]) {
+                ok = false
+                break
+            }
+            j = j + 1u64
+        }
+        if ok {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn starts_with_ci(s: str, prefix: str) -> bool {
+    let sb = std.bytes.of_str(s)
+    let pb = std.bytes.of_str(prefix)
+    if pb.len() > sb.len() {
+        return false
+    }
+    let i = 0u64
+    while i < pb.len() {
+        if to_lower_ascii_byte(sb[i]) != to_lower_ascii_byte(pb[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn trim_str(s: str) -> str {
+    let sb = std.bytes.of_str(s)
+    let n = sb.len()
+    let a = 0u64
+    while a < n && is_ws_byte(sb[a]) {
+        a = a + 1u64
+    }
+    let b = n
+    while b > a && is_ws_byte(sb[b - 1u64]) {
+        b = b - 1u64
+    }
+    s[a..b]
+}
+
+/// Returns true if `proc_name` belongs to a known password manager or credential prompt.
+pub fn is_excluded_process(proc_name: str) -> bool {
+    if proc_name.is_empty() {
+        return false
+    }
+    if contains_ci(proc_name, "keepass") { return true }
+    if contains_ci(proc_name, "bitwarden") { return true }
+    if contains_ci(proc_name, "1password") { return true }
+    if contains_ci(proc_name, "lastpass") { return true }
+    if contains_ci(proc_name, "dashlane") { return true }
+    if contains_ci(proc_name, "enpass") { return true }
+    if contains_ci(proc_name, "nordpass") { return true }
+    if contains_ci(proc_name, "protonpass") { return true }
+    if contains_ci(proc_name, "roboform") { return true }
+    if contains_ci(proc_name, "passwordsafe") { return true }
+    if contains_ci(proc_name, "credentialuibroker") { return true }
+    if contains_ci(proc_name, "consent.exe") { return true }
+    false
+}
+
+/// Returns true if `text` looks like an API key, private key, JWT, or secret token.
+pub fn looks_like_secret(text: str) -> bool {
+    let t = trim_str(text)
+    let len = t.len()
+    if len < 12u64 {
+        return false
+    }
+    if contains_ci(t, "-----BEGIN ") && contains_ci(t, "PRIVATE KEY-----") {
+        return true
+    }
+    if starts_with_ci(t, "ghp_") || starts_with_ci(t, "github_pat_") || starts_with_ci(t, "gho_") {
+        return true
+    }
+    if starts_with_ci(t, "sk_live_") || starts_with_ci(t, "rk_live_") || starts_with_ci(t, "sk-ant-") {
+        return true
+    }
+    if starts_with_ci(t, "AKIA") && len >= 16u64 && len <= 24u64 && !contains_ci(t, " ") {
+        return true
+    }
+    if starts_with_ci(t, "sk-") && len >= 32u64 && !contains_ci(t, " ") {
+        return true
+    }
+    if starts_with_ci(t, "AIza") && len >= 30u64 && !contains_ci(t, " ") {
+        return true
+    }
+    if starts_with_ci(t, "eyJ") && len >= 40u64 && !contains_ci(t, " ") {
+        // JWT tokens have two '.' separators
+        let tb = std.bytes.of_str(t)
+        let dots = 0u32
+        let i = 0u64
+        while i < tb.len() {
+            if tb[i] == 46u8 {
+                dots = dots + 1u32
+            }
+            i = i + 1u64
+        }
+        if dots == 2u32 {
+            return true
+        }
+    }
+    false
+}
+
+/// Combined privacy guard: returns true if a clipboard event should NOT be recorded in history.
+pub fn should_exclude_clip(proc_name: str, text: str) -> bool {
+    is_excluded_process(proc_name) || looks_like_secret(text)
+}
+
+/// Classifies clipboard text into Link, Color, Code/JSON, or plain Text.
+pub fn classify_clip(text: str) -> u32 {
+    let t = trim_str(text)
+    let tb = std.bytes.of_str(t)
+    let n = tb.len()
+    if n == 0u64 {
+        return CLIP_KIND_TEXT
+    }
+    if starts_with_ci(t, "https://") || starts_with_ci(t, "http://") || starts_with_ci(t, "www.") {
+        return CLIP_KIND_LINK
+    }
+    if tb[0u64] == 35u8 && (n == 4u64 || n == 7u64 || n == 9u64) {
+        let all_hex = true
+        let i = 1u64
+        while i < n {
+            if !is_hex_byte(tb[i]) {
+                all_hex = false
+                break
+            }
+            i = i + 1u64
+        }
+        if all_hex {
+            return CLIP_KIND_COLOR
+        }
+    }
+    if (tb[0u64] == 123u8 && tb[n - 1u64] == 125u8) || (tb[0u64] == 91u8 && tb[n - 1u64] == 93u8) {
+        return CLIP_KIND_CODE
+    }
+    CLIP_KIND_TEXT
+}
+
+/// Pretty-prints valid JSON with 2-space indentation; returns input trimmed if non-JSON.
+pub fn pretty_json(text: str) -> str {
+    let t = trim_str(text)
+    let tb = std.bytes.of_str(t)
+    let n = tb.len()
+    if n == 0u64 {
+        return ""
+    }
+    let out: Vec<u8> = []
+    let indent = 0i32
+    let in_str = false
+    let escaped = false
+    let i = 0u64
+    while i < n {
+        let c = tb[i]
+        if in_str {
+            out.push(c)
+            if escaped {
+                escaped = false
+            } else if c == 92u8 {
+                escaped = true
+            } else if c == 34u8 {
+                in_str = false
+            }
+        } else {
+            if c == 34u8 {
+                in_str = true
+                out.push(c)
+            } else if is_ws_byte(c) {
+                // skip insignificant whitespace
+            } else if c == 123u8 || c == 91u8 {
+                out.push(c)
+                // Peek next non-ws char for empty {} / []
+                let k = i + 1u64
+                while k < n && is_ws_byte(tb[k]) {
+                    k = k + 1u64
+                }
+                if k < n && ((c == 123u8 && tb[k] == 125u8) || (c == 91u8 && tb[k] == 93u8)) {
+                    out.push(tb[k])
+                    i = k
+                } else {
+                    indent = indent + 1i32
+                    out.push(10u8)
+                    let sp = 0i32
+                    while sp < indent * 2i32 {
+                        out.push(32u8)
+                        sp = sp + 1i32
+                    }
+                }
+            } else if c == 125u8 || c == 93u8 {
+                indent = if indent > 0i32 { indent - 1i32 } else { 0i32 }
+                out.push(10u8)
+                let sp = 0i32
+                while sp < indent * 2i32 {
+                    out.push(32u8)
+                    sp = sp + 1i32
+                }
+                out.push(c)
+            } else if c == 44u8 {
+                out.push(44u8)
+                out.push(10u8)
+                let sp = 0i32
+                while sp < indent * 2i32 {
+                    out.push(32u8)
+                    sp = sp + 1i32
+                }
+            } else if c == 58u8 {
+                out.push(58u8)
+                out.push(32u8)
+            } else {
+                out.push(c)
+            }
+        }
+        i = i + 1u64
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+/// Applies a pure-Blood text transform to a clipboard entry.
+pub fn transform_text(text: str, mode: u32) -> str {
+    if mode == TRANSFORM_TRIM {
+        return trim_str(text).clone()
+    }
+    if mode == TRANSFORM_JSON_PRETTY {
+        return pretty_json(text)
+    }
+    let sb = std.bytes.of_str(text)
+    let n = sb.len()
+    let out: Vec<u8> = []
+    if mode == TRANSFORM_UPPER {
+        let i = 0u64
+        while i < n {
+            out.push(to_upper_ascii_byte(sb[i]))
+            i = i + 1u64
+        }
+        return std.text.from_utf8_slice(out.view_of()) ?? text.clone()
+    }
+    if mode == TRANSFORM_LOWER {
+        let i = 0u64
+        while i < n {
+            out.push(to_lower_ascii_byte(sb[i]))
+            i = i + 1u64
+        }
+        return std.text.from_utf8_slice(out.view_of()) ?? text.clone()
+    }
+    if mode == TRANSFORM_SINGLE_LINE {
+        let i = 0u64
+        let prev_ws = true
+        while i < n {
+            let c = sb[i]
+            if is_ws_byte(c) {
+                if !prev_ws {
+                    out.push(32u8)
+                    prev_ws = true
+                }
+            } else {
+                out.push(c)
+                prev_ws = false
+            }
+            i = i + 1u64
+        }
+        let collapsed = std.text.from_utf8_slice(out.view_of()) ?? ""
+        return trim_str(collapsed).clone()
+    }
+    text.clone()
+}

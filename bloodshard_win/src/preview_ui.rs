@@ -11,7 +11,7 @@
 
 use crate::apps::AppEntry;
 use crate::compositor::{BackdropRegion, GraphicsCore, WindowSurface};
-use crate::config::{BarPosition, HostConfig};
+use crate::config::{BarPosition, HostConfig, UiSpring};
 use crate::core_abi::{BloodCore, BsColor, BsRect};
 use crate::monitors::MonitorInfo;
 use crate::renderer::{button_radius_for, draw_text, rect_contains, to_d2d, to_rect, to_rounded, truncate_chars};
@@ -23,8 +23,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_ELLIPSE,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
@@ -36,7 +36,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TR
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, IsWindow, PostMessageW,
     RegisterClassW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_USERDATA, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW,
+    SWP_NOACTIVATE, SW_HIDE, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW,
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -105,6 +105,7 @@ pub struct WindowPreviewPopup {
     anchor_bar_edge_y_px: i32,
     anchor_mon: Option<MonitorInfo>,
     last_bar_pos: BarPosition,
+    open_spring: UiSpring,
 }
 
 impl WindowPreviewPopup {
@@ -176,6 +177,7 @@ impl WindowPreviewPopup {
             anchor_bar_edge_y_px: 0,
             anchor_mon: None,
             last_bar_pos: BarPosition::Bottom,
+            open_spring: UiSpring::new(0.0),
         })
     }
 
@@ -185,6 +187,50 @@ impl WindowPreviewPopup {
 
     pub fn is_open(&self) -> bool {
         self.visible
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.visible && !self.open_spring.is_settled()
+    }
+
+    pub fn tick_and_render(
+        &mut self,
+        dt: f32,
+        gfx: &GraphicsCore,
+        core: &BloodCore,
+        cfg: &HostConfig,
+    ) {
+        if !self.visible {
+            return;
+        }
+        let (k, c) = cfg.effective_spring_params();
+        self.open_spring.set_params(k, c);
+        self.open_spring.step(dt);
+        let _ = self.render(gfx, core, cfg);
+        self.update_thumbnail_opacity();
+    }
+
+    pub fn snap_open_for_cli(&mut self, gfx: &GraphicsCore, core: &BloodCore, cfg: &HostConfig) {
+        self.open_spring.snap(1.0);
+        let _ = self.render(gfx, core, cfg);
+        self.update_thumbnail_opacity();
+    }
+
+    fn update_thumbnail_opacity(&self) {
+        let op = ((self.open_spring.position.clamp(0.0, 1.0) * 1.15).clamp(0.0, 1.0) * 255.0)
+            .round() as u8;
+        for th in &self.thumbs {
+            if th.handle != 0 {
+                let props = DWM_THUMBNAIL_PROPERTIES {
+                    dwFlags: DWM_TNP_OPACITY,
+                    opacity: op,
+                    ..Default::default()
+                };
+                unsafe {
+                    let _ = DwmUpdateThumbnailProperties(th.handle, &props);
+                }
+            }
+        }
     }
 
     pub fn is_mouse_inside(&self) -> bool {
@@ -202,6 +248,7 @@ impl WindowPreviewPopup {
     pub fn close(&mut self) {
         self.clear_thumbnails();
         self.visible = false;
+        self.open_spring.snap(0.0);
         self.current_app = None;
         self.state.mouse_inside = false;
         self.state.hover_dip = None;
@@ -292,8 +339,19 @@ impl WindowPreviewPopup {
             ),
         };
 
+        let was_visible = self.visible;
         self.current_app = Some(app);
         self.visible = true;
+        let (k, c) = cfg.effective_spring_params();
+        self.open_spring.set_params(k, c);
+        if !was_visible {
+            self.open_spring.snap(0.0);
+            self.open_spring.target = 1.0;
+            self.open_spring.impulse(1.6);
+            self.open_spring.step(1.0 / 120.0);
+        } else {
+            self.open_spring.target = 1.0;
+        }
 
         unsafe {
             let _ = SetWindowPos(
@@ -303,12 +361,18 @@ impl WindowPreviewPopup {
                 y_px,
                 w_px,
                 h_px,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE,
             );
         }
         let _ = self.surface.resize(w_px as u32, h_px as u32, mon.dpi);
         let _ = self.render(gfx, core, cfg);
         self.sync_dwm_thumbnails();
+        unsafe {
+            let _ = ShowWindow(
+                self.hwnd,
+                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+            );
+        }
     }
 
     pub fn render(
@@ -331,23 +395,38 @@ impl WindowPreviewPopup {
         let mut palette = core.get_palette();
         let w = self.surf_w_dip;
         let h = self.surf_h_dip;
-        let outer = BsRect {
-            x: 0.0,
-            y: 0.0,
-            w,
-            h,
-            radius: 16.0,
+        let t_raw = self.open_spring.position.clamp(0.0, 1.0);
+        let alpha = (t_raw * 1.45).clamp(0.0, 1.0);
+        let content_alpha = ((t_raw - 0.14) / 0.86).clamp(0.0, 1.0);
+
+        let outer = match self.last_bar_pos {
+            BarPosition::Bottom => {
+                let vh = (h * (0.28 + 0.72 * t_raw)).clamp(28.0, h);
+                BsRect { x: 0.0, y: h - vh, w, h: vh, radius: 16.0 }
+            }
+            BarPosition::Top => {
+                let vh = (h * (0.28 + 0.72 * t_raw)).clamp(28.0, h);
+                BsRect { x: 0.0, y: 0.0, w, h: vh, radius: 16.0 }
+            }
+            BarPosition::Left => {
+                let vw = (w * (0.30 + 0.70 * t_raw)).clamp(48.0, w);
+                BsRect { x: 0.0, y: 0.0, w: vw, h, radius: 16.0 }
+            }
+            BarPosition::Right => {
+                let vw = (w * (0.30 + 0.70 * t_raw)).clamp(48.0, w);
+                BsRect { x: w - vw, y: 0.0, w: vw, h, radius: 16.0 }
+            }
         };
 
         let live_blur = cfg.backdrop_blur && self.surface.has_live_blur();
-        if live_blur {
+        if live_blur && alpha > 0.02 {
             self.surface.set_backdrop_regions(&[BackdropRegion {
                 x: outer.x,
                 y: outer.y,
                 w: outer.w,
                 h: outer.h,
                 radius: outer.radius,
-                opacity: 1.0,
+                opacity: alpha,
             }]);
             let is_light = palette.panel_fill.r > 0.5 && palette.panel_fill.g > 0.5;
             palette.panel_fill.a =
@@ -386,11 +465,11 @@ impl WindowPreviewPopup {
             let stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
-                    color: to_d2d(top_c, 1.0),
+                    color: to_d2d(top_c, alpha),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
-                    color: to_d2d(palette.panel_fill, 1.0),
+                    color: to_d2d(palette.panel_fill, alpha),
                 },
             ];
             let scol = ID2D1RenderTarget::CreateGradientStopCollection(
@@ -401,8 +480,8 @@ impl WindowPreviewPopup {
             )?;
             let bg_br = ctx.CreateLinearGradientBrush(
                 &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 },
-                    endPoint: D2D_POINT_2F { x: 0.0, y: h },
+                    startPoint: D2D_POINT_2F { x: outer.x, y: outer.y },
+                    endPoint: D2D_POINT_2F { x: outer.x, y: outer.y + outer.h },
                 },
                 None,
                 &scol,
@@ -410,30 +489,32 @@ impl WindowPreviewPopup {
             ctx.FillRoundedRectangle(&to_rounded(outer), &bg_br);
 
             let rim_br = ctx.CreateSolidColorBrush(
-                &to_d2d(palette.accent, (0.35 + glow * 0.40).clamp(0.25, 0.85)),
+                &to_d2d(palette.accent, alpha * (0.35 + glow * 0.40).clamp(0.25, 0.85)),
                 None,
             )?;
             ctx.DrawRoundedRectangle(
                 &to_rounded(BsRect {
-                    x: 0.5,
-                    y: 0.5,
-                    w: w - 1.0,
-                    h: h - 1.0,
-                    radius: outer.radius - 0.5,
+                    x: outer.x + 0.5,
+                    y: outer.y + 0.5,
+                    w: (outer.w - 1.0).max(1.0),
+                    h: (outer.h - 1.0).max(1.0),
+                    radius: (outer.radius - 0.5).max(1.0),
                 }),
                 &rim_br,
                 1.0,
                 None,
             );
 
-            let text_pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, 1.0), None)?;
-            let text_sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, 1.0), None)?;
+            ctx.PushAxisAlignedClip(&to_rect(outer), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+            let text_pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, content_alpha), None)?;
+            let text_sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, content_alpha), None)?;
             let white = ctx.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
                     r: 1.0,
                     g: 1.0,
                     b: 1.0,
-                    a: 1.0,
+                    a: content_alpha,
                 },
                 None,
             )?;
@@ -634,6 +715,7 @@ impl WindowPreviewPopup {
                 });
             }
 
+            ctx.PopAxisAlignedClip();
             ctx.EndDraw(None, None)?;
         }
 
@@ -700,6 +782,9 @@ impl WindowPreviewPopup {
                     }
                 };
 
+                let init_op = ((self.open_spring.position.clamp(0.0, 1.0) * 1.15).clamp(0.0, 1.0)
+                    * 255.0)
+                    .round() as u8;
                 let props = DWM_THUMBNAIL_PROPERTIES {
                     dwFlags: DWM_TNP_RECTDESTINATION
                         | DWM_TNP_VISIBLE
@@ -707,7 +792,7 @@ impl WindowPreviewPopup {
                         | DWM_TNP_SOURCECLIENTAREAONLY,
                     rcDestination: fitted,
                     rcSource: RECT::default(),
-                    opacity: 255,
+                    opacity: init_op,
                     fVisible: BOOL(1),
                     fSourceClientAreaOnly: BOOL(0),
                 };

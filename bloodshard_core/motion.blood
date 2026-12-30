@@ -47,9 +47,9 @@ pub fn lerp_f64(a: f64, b: f64, t: f64) -> f64 {
 
 pub fn MotionPreset.params(preset: MotionPreset) -> SpringParams {
     match preset {
-        .Snappy => SpringParams { stiffness: 420.0, damping: 26.0 },
-        .Smooth => SpringParams { stiffness: 260.0, damping: 26.0 },
-        .Calm => SpringParams { stiffness: 300.0, damping: 36.0 },
+        .Snappy => SpringParams { stiffness: 520.0, damping: 24.0 },
+        .Smooth => SpringParams { stiffness: 240.0, damping: 26.0 },
+        .Calm => SpringParams { stiffness: 110.0, damping: 23.0 },
     }
 }
 
@@ -57,9 +57,9 @@ pub fn MotionPreset.params(preset: MotionPreset) -> SpringParams {
 /// (Search Anything grow-out-of-icon open & close without harsh bounce or jump).
 pub fn MotionPreset.morph_params(preset: MotionPreset) -> SpringParams {
     match preset {
-        .Snappy => SpringParams { stiffness: 320.0, damping: 32.0 },
-        .Smooth => SpringParams { stiffness: 210.0, damping: 26.0 },
-        .Calm => SpringParams { stiffness: 180.0, damping: 27.0 },
+        .Snappy => SpringParams { stiffness: 420.0, damping: 28.0 },
+        .Smooth => SpringParams { stiffness: 220.0, damping: 25.0 },
+        .Calm => SpringParams { stiffness: 110.0, damping: 23.0 },
     }
 }
 

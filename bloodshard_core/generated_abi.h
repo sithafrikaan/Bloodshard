@@ -22,6 +22,35 @@
 extern "C" {
 #endif
 
+typedef struct bloodshard_core_abi_BsPixelRect {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+} bloodshard_core_abi_BsPixelRect;
+#if defined(__cplusplus) && (__cplusplus >= 201103L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201103L))
+static_assert(sizeof(bloodshard_core_abi_BsPixelRect) == 16, "bloodshard_core_abi_BsPixelRect size mismatch");
+static_assert(alignof(bloodshard_core_abi_BsPixelRect) == 4, "bloodshard_core_abi_BsPixelRect alignment mismatch");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(bloodshard_core_abi_BsPixelRect) == 16, "bloodshard_core_abi_BsPixelRect size mismatch");
+_Static_assert(_Alignof(bloodshard_core_abi_BsPixelRect) == 4, "bloodshard_core_abi_BsPixelRect alignment mismatch");
+#endif
+
+typedef struct bloodshard_core_abi_BsWindowSnapOut {
+    bloodshard_core_abi_BsPixelRect rect;
+    uint8_t snapped_x;
+    uint8_t snapped_y;
+    uint8_t _pad0;
+    uint8_t _pad1;
+} bloodshard_core_abi_BsWindowSnapOut;
+#if defined(__cplusplus) && (__cplusplus >= 201103L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201103L))
+static_assert(sizeof(bloodshard_core_abi_BsWindowSnapOut) == 20, "bloodshard_core_abi_BsWindowSnapOut size mismatch");
+static_assert(alignof(bloodshard_core_abi_BsWindowSnapOut) == 4, "bloodshard_core_abi_BsWindowSnapOut alignment mismatch");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(bloodshard_core_abi_BsWindowSnapOut) == 20, "bloodshard_core_abi_BsWindowSnapOut size mismatch");
+_Static_assert(_Alignof(bloodshard_core_abi_BsWindowSnapOut) == 4, "bloodshard_core_abi_BsWindowSnapOut alignment mismatch");
+#endif
+
 typedef struct bloodshard_core_abi_BsSnapGuide {
     float x1;
     float y1;
@@ -635,8 +664,15 @@ _Static_assert(_Alignof(bloodshard_core_abi_BsStudioState) == 4, "bloodshard_cor
 #endif
 
 extern uint32_t bs_abi_version(void);
+extern uint32_t bs_clip_classify(const uint8_t *text_bytes_ptr, size_t text_bytes_len);
+extern uint8_t bs_clip_should_exclude(const uint8_t *proc_bytes_ptr, size_t proc_bytes_len, const uint8_t *text_bytes_ptr, size_t text_bytes_len);
+extern uint32_t bs_clip_transform(const uint8_t *text_bytes_ptr, size_t text_bytes_len, uint32_t mode, uint8_t *out_buf_ptr, size_t out_buf_len);
 extern int32_t bs_cycle_motion(uint64_t handle);
 extern int32_t bs_cycle_theme(uint64_t handle);
+extern int32_t bs_display_cycle_zone(const bloodshard_core_abi_BsPixelRect *win, const bloodshard_core_abi_BsPixelRect *work, uint32_t bar_edge, int32_t bar_inset_px, uint32_t preset, int32_t padding_px, int32_t direction, bloodshard_core_abi_BsPixelRect *out_rect);
+extern int32_t bs_display_get_zone(const bloodshard_core_abi_BsPixelRect *work, uint32_t bar_edge, int32_t bar_inset_px, uint32_t preset, int32_t padding_px, uint32_t zone_index, bloodshard_core_abi_BsPixelRect *out_zone);
+extern int32_t bs_display_solve_snap(const bloodshard_core_abi_BsPixelRect *win, const bloodshard_core_abi_BsPixelRect *work, uint32_t bar_edge, int32_t bar_inset_px, uint32_t preset, int32_t padding_px, int32_t snap_dist_px, uint8_t snap_monitor_edges, uint8_t snap_virtual_splits, bloodshard_core_abi_BsWindowSnapOut *out_snap);
+extern uint32_t bs_display_zone_count(uint32_t preset);
 extern int32_t bs_edit_begin_drag(uint64_t handle, uint32_t shard_id, float pointer_x, float pointer_y);
 extern int32_t bs_edit_drag_to(uint64_t handle, float pointer_x, float pointer_y, uint8_t bypass_snap);
 extern int32_t bs_edit_end_drag(uint64_t handle);
@@ -648,6 +684,8 @@ extern int32_t bs_edit_reset_layout(uint64_t handle);
 extern int32_t bs_edit_select_shard(uint64_t handle, int32_t shard_id);
 extern int32_t bs_edit_set_active(uint64_t handle, uint8_t active);
 extern int32_t bs_edit_set_shard_override(uint64_t handle, const bloodshard_core_abi_BsShardLayoutOverride *override_in);
+extern uint32_t bs_eval_answer(const uint8_t *query_bytes_ptr, size_t query_bytes_len, int32_t utc_year, int32_t utc_month, int32_t utc_day, int32_t utc_hour, int32_t utc_min, uint8_t *out_buf_ptr, size_t out_buf_len);
+extern uint32_t bs_eval_devtool(const uint8_t *query_bytes_ptr, size_t query_bytes_len, int64_t now_unix, uint64_t ent_hi, uint64_t ent_lo, uint8_t *out_buf_ptr, size_t out_buf_len);
 extern int32_t bs_get_ai(uint64_t handle, bloodshard_core_abi_BsAiRender *out_ai);
 extern uint32_t bs_get_app_count(uint64_t handle);
 extern int32_t bs_get_app_item(uint64_t handle, uint32_t index, bloodshard_core_abi_BsAppItemRender *out_item);
@@ -715,6 +753,8 @@ extern int32_t bs_studio_set_open(uint64_t handle, uint8_t open);
 extern int32_t bs_studio_set_tab(uint64_t handle, uint32_t tab_id);
 extern int32_t bs_tick(uint64_t handle, float dt_secs);
 extern int32_t bs_toggle_pill(uint64_t handle);
+extern uint8_t bs_trigger_matches(const uint8_t *proc_filter_bytes_ptr, size_t proc_filter_bytes_len, const uint8_t *title_filter_bytes_ptr, size_t title_filter_bytes_len, const uint8_t *actual_proc_bytes_ptr, size_t actual_proc_bytes_len, const uint8_t *actual_title_bytes_ptr, size_t actual_title_bytes_len);
+extern int32_t bs_wallpaper_compute_rect(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h, uint32_t fit_mode, int32_t scale_pct, int32_t bezel_x, int32_t bezel_y, bloodshard_core_abi_BsPixelRect *out_rect);
 
 /* Embedding runtime: a foreign thread registers its exit hook (its arena is adopted
    by its first allocation), and every refused call leaves a zero sentinel plus this

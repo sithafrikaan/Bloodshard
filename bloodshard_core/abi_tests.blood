@@ -30,10 +30,12 @@ test "all 29 repr(C) ABI v3 structs match exact byte sizes in bloodshard_abi.h" 
     assert std.mem.size_of<BsNetworkRender>() == 88u64
     assert std.mem.size_of<BsColorPreview>() == 16u64
     assert std.mem.size_of<BsPillEventState>() == 16u64
+    assert std.mem.size_of<BsPixelRect>() == 16u64
+    assert std.mem.size_of<BsWindowSnapOut>() == 20u64
 }
 
 test "C ABI v3 end-to-end configv3 edit_mode audio network launcher_v3 pill_event and shutdown" {
-    assert bs_abi_version() == 3u32
+    assert bs_abi_version() == 4u32
 
     let h = bs_init()
     assert h != 0u64

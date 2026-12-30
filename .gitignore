@@ -15,7 +15,8 @@
 # Staged release binaries (publish these via GitHub Releases instead of git commits!)
 /dist/
 
-# Local reference/inspiration screenshots (do not publish third-party assets)
+# Local reference/inspiration assets & external reference clones (never publish third-party code/assets)
+/switchblade-dev/
 *smooth example*
 *.tmp
 *.log

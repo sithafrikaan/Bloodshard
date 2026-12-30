@@ -1,0 +1,73 @@
+namespace bloodshard_core.display_engine
+
+test "virtual splits automatically deduct BloodShard bar edge clearance" {
+    // 2560x1440 primary with 64px bottom BloodShard bar + 50/50 vertical split
+    let work = PixelRect.new(0i32, 0i32, 2560i32, 1440i32)
+    let zones = compute_virtual_zones(work, EDGE_BOTTOM, 64i32, SPLIT_VERT_50_50, 10i32)
+    assert zones.len() == 2u64
+    assert zones[0].left == 10i32
+    assert zones[0].top == 10i32
+    assert zones[0].bottom == 1366i32 // 1440 - 64 - 10 = strictly clear of BloodShard bar!
+    assert zones[1].right == 2550i32
+    assert zones[1].bottom == 1366i32
+
+    // Portrait 1440x2560 side panel with 66px TOP bar + Horizontal Top/Bottom split (Discord!)
+    let side = PixelRect.new(2560i32, 0i32, 4000i32, 2560i32)
+    let sz = compute_virtual_zones(side, EDGE_TOP, 66i32, SPLIT_HORIZ_TOP_BOTTOM, 8i32)
+    assert sz.len() == 2u64
+    assert sz[0].top == 74i32 // 66 + 8 -> top zone strictly clear of Top bar!
+    assert sz[1].bottom == 2552i32
+    assert sz[0].bottom < sz[1].top
+}
+
+test "all virtual split presets produce expected zone counts and non-overlapping bounds" {
+    let work = PixelRect.new(0i32, 0i32, 3440i32, 1440i32)
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_NONE, 0i32).len() == 1u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_VERT_50_50, 8i32).len() == 2u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_VERT_70_30, 8i32).len() == 2u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_VERT_3_COL, 8i32).len() == 3u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_ULTRAWIDE_25_50_25, 8i32).len() == 3u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_HORIZ_TOP_BOTTOM, 8i32).len() == 2u64
+    assert compute_virtual_zones(work, EDGE_BOTTOM, 0i32, SPLIT_QUAD_2X2, 8i32).len() == 4u64
+}
+
+test "magnetic window snap pulls within threshold and preserves window dimensions" {
+    let work = PixelRect.new(0i32, 0i32, 2560i32, 1440i32)
+    // Window dragged 12px away from BloodShard's bottom bar edge (1376) and 10px from center split (1280)
+    let dragged = PixelRect.new(1290i32, 564i32, 2190i32, 1364i32)
+    let res = solve_window_snap(dragged, work, EDGE_BOTTOM, 64i32, SPLIT_VERT_50_50, 0i32, 18i32, true, true)
+    assert res.snapped_x
+    assert res.snapped_y
+    assert res.rect.left == 1280i32
+    assert res.rect.bottom == 1376i32
+    assert res.rect.width() == dragged.width()
+    assert res.rect.height() == dragged.height()
+
+    // Window far from any edge should NOT snap
+    let mid = PixelRect.new(300i32, 200i32, 900i32, 700i32)
+    let res2 = solve_window_snap(mid, work, EDGE_BOTTOM, 64i32, SPLIT_VERT_50_50, 0i32, 16i32, true, true)
+    assert !res2.snapped_x
+    assert !res2.snapped_y
+    assert res2.rect == mid
+}
+
+test "wallpaper draw geometry handles portrait and landscape fill fit and bezel offsets" {
+    // Landscape 3840x2160 wallpaper on Portrait 1440x2560 monitor with Fill mode
+    let r_fill = compute_wallpaper_draw_rect(3840i32, 2160i32, 1440i32, 2560i32, WP_FIT_FILL, 100i32, 0i32, 0i32)
+    assert r_fill.height() == 2560i32
+    assert r_fill.width() > 4500i32 // Covers entire portrait height without distortion!
+    assert r_fill.left < 0i32
+
+    // Fit mode fits inside portrait width
+    let r_fit = compute_wallpaper_draw_rect(3840i32, 2160i32, 1440i32, 2560i32, WP_FIT_FIT, 100i32, 12i32, -8i32)
+    assert r_fit.width() == 1440i32
+    assert r_fit.height() == 810i32
+    assert r_fit.left == 12i32
+}
+
+test "window trigger matcher matches process and optional title case-insensitively" {
+    assert match_window_trigger("discord", "", "Discord.exe", "#general - Discord")
+    assert match_window_trigger("firefox", "YouTube", "firefox.exe", "BloodShard Demo - YouTube")
+    assert !match_window_trigger("firefox", "GitHub", "firefox.exe", "BloodShard Demo - YouTube")
+    assert !match_window_trigger("", "", "Discord.exe", "Discord")
+}

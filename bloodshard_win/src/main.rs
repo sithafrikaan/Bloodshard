@@ -3,18 +3,27 @@
 mod ai_limits;
 mod apps;
 mod audio;
+mod calendar_hub;
+mod clipboard_mgr;
 mod compositor;
 mod config;
 mod context_menu;
 mod core_abi;
+mod ctl_mcp;
+mod display_config;
 mod game_detect;
+mod hub_ui;
 mod indexer;
 mod launcher_ui;
+mod live_tools;
 mod media;
+mod monitor_fader;
 mod monitors;
 mod network;
+mod plugins;
 mod preview_ui;
 mod profiles;
+mod quick_settings;
 mod renderer;
 mod stash_bridge;
 mod studio_ui;
@@ -22,7 +31,9 @@ mod taskbar;
 mod telemetry;
 mod tray;
 mod wallpaper;
+mod wallpaper_engine;
 mod win_key;
+mod window_mgr;
 
 use crate::ai_limits::AiLimitsMonitor;
 use crate::apps::{
@@ -31,20 +42,35 @@ use crate::apps::{
     launch_new_instance, open_path_in_shell, AppEntry,
 };
 use crate::audio::AudioSuite;
+use crate::calendar_hub::{current_local_date, CalDate, CalendarAndTodoHub};
+use crate::clipboard_mgr::{write_clipboard_unicode, ClipboardManager};
 use crate::compositor::{GraphicsCore, WindowSurface};
 use crate::config::{
-    app_data_dir, BarPosition, CliOptions, ConfigStore, HostConfig, ThemeMode, APP_VERSION,
+    app_data_dir, BarPosition, CliOptions, ConfigStore, HostConfig, ThemeMode, UiSpring,
+    APP_VERSION, CONTROLS_SLIDER2_BRIGHTNESS,
 };
 use crate::context_menu::{ContextMenuAction, GlassContextMenu, MenuEntry};
 use crate::core_abi::*;
+use crate::ctl_mcp::{run_ctl_cli, run_mcp_stdio_server, CtlPipeServer, CtlRequest, CtlResponse};
+use crate::display_config::{
+    apply_display_entries, apply_single_display_entry, capture_current_monitor_profile,
+    query_live_display_modes, DisplaySuiteConfig, WallpaperSourceKind,
+};
 use crate::game_detect::{detect_game_focus, should_hide_bar_for_game, GameFocusState};
+use crate::hub_ui::{
+    ControlsHitAction, ControlsSliderKind, PillInputFocus, PowerMenuAction, BS_SHARD_CONTROLS,
+};
 use crate::indexer::{build_static_items_bg, kill_process, HostCommand, SearchIndex, SearchItem};
-use crate::launcher_ui::LauncherWindow;
+use crate::launcher_ui::{parse_clip_query, ClipUiAction, LauncherWindow};
+use crate::live_tools::LiveToolsManager;
 use crate::media::MediaController;
+use crate::monitor_fader::MonitorFader;
 use crate::monitors::{active_monitor, enumerate_monitors, MonitorInfo};
 use crate::network::NetworkMonitor;
+use crate::plugins::PluginRegistry;
 use crate::preview_ui::{PreviewEvent, WindowPreviewPopup};
 use crate::profiles::{PinnedDockItem, PinnedSearchItem, ProfileStore, ShardLayoutOverride};
+use crate::quick_settings::QuickSettingsController;
 use crate::renderer::{
     rect_contains, render_frame, AiPopoverAction, BarHitMap, EditToolbarAction, FrameContext,
     HomeHitAction, HomePanelTab, PerfHitAction, PerfTab, TrayPopoverAction,
@@ -53,21 +79,29 @@ use crate::renderer::{
 use crate::stash_bridge::{
     clear_stash_files, copy_alert_screenshot, copy_stash_file_to_clipboard, focus_window_by_title,
     list_recent_stash, open_alert_screenshot, open_stash_file, open_stash_folder,
-    pick_folder_dialog, set_custom_stash_dir, stash_dir, start_file_drag, PillAlert, PillAlertKind,
-    StashBridge, StashEntry,
+    pick_folder_dialog, pick_image_file_dialog, set_custom_stash_dir, stash_dir, start_file_drag,
+    PillAlert, PillAlertKind, StashBridge, StashEntry,
 };
 use crate::studio_ui::{StudioEvent, StudioWindow};
 use crate::taskbar::{restore_all_taskbars, set_start_with_windows, TaskbarGuard};
 use crate::telemetry::{TelemetryMonitor, TopResourceApp};
 use crate::tray::{SystemTrayManager, TrayPlacement};
 use crate::wallpaper::WallpaperSampler;
+use crate::wallpaper_engine::WallpaperEngine;
 use crate::win_key::WinKeyInterceptor;
+use crate::window_mgr::{
+    capture_window_position_profile, center_foreground_window, move_foreground_to_monitor,
+    restore_window_position_profile, snap_foreground_to_zone, toggle_foreground_always_on_top,
+    toggle_foreground_transparency, WindowManager,
+};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, ScreenToClient, SetWindowRgn, HRGN,
     RGN_OR,
@@ -75,6 +109,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::HiDpi::{
@@ -83,23 +120,24 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, RegisterHotKey, SetFocus, TrackMouseEvent, UnregisterHotKey,
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_WIN, TME_LEAVE, TRACKMOUSEEVENT,
-    VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MENU, VK_RBUTTON, VK_RIGHT, VK_SHIFT, VK_SNAPSHOT,
-    VK_SPACE, VK_UP,
+    VK_BACK, VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SNAPSHOT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
-    GetMessageW, GetWindowLongPtrW, GetWindowRect, KillTimer, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    CW_USEDEFAULT, GWL_EXSTYLE, GWL_USERDATA, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, MSG,
-    PM_REMOVE, SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
-    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetClassNameW,
+    GetCursorPos, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowLongW, GetWindowRect,
+    IsWindowVisible, KillTimer, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, CW_USEDEFAULT, GWL_EXSTYLE, GWL_STYLE,
+    GWL_USERDATA, GW_HWNDPREV, HTCLIENT, HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE,
+    SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION,
+    WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_THICKFRAME,
 };
 
 const CONTROLLER_CLASS: &str = "BloodShardGlassHost";
@@ -110,6 +148,18 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_APP_OVERLAY_EVENT: u32 = WM_APP + 10;
 const WM_APP_TRAY_EVENT: u32 = WM_APP + 11;
 const WM_APP_WIN_KEY_SEARCH: u32 = WM_APP + 12;
+const WM_APP_WIN_SNAP: u32 = WM_APP + 13;
+const WM_APP_WIN_SHOW: u32 = WM_APP + 14;
+const WM_APP_LIVE_TOOL: u32 = WM_APP + 15;
+const WM_APP_CTL_CMD: u32 = WM_APP + 16;
+const WM_APP_WIN_FG: u32 = WM_APP + 17;
+const WM_APP_VSYNC_TICK: u32 = WM_APP + 18;
+const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+const WTS_SESSION_UNLOCK: usize = 0x8;
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
+const PBT_APMRESUMESUSPEND: usize = 0x07;
 
 const TIMER_ANIM_ID: usize = 1;
 const TIMER_SLOW_ID: usize = 2;
@@ -119,11 +169,134 @@ const TIMER_PREVIEW_ID: usize = 5;
 const TIMER_POPOVER_OUTSIDE_ID: usize = 6;
 const HOTKEY_SEARCH_ID: i32 = 1;
 const HOTKEY_PRTSC_ID: i32 = 2;
-const ANIM_INTERVAL_MS: u32 = 8; // ~120 fps silky animation ONLY while animating (0% CPU at rest)
+const HOTKEY_CLIP_ID: i32 = 3;
 const SLOW_INTERVAL_MS: u32 = 1000; // 1 Hz clock & telemetry at rest
 const EDGE_INTERVAL_MS: u32 = 60; // Lightweight edge-peek poll ONLY when auto_hide_bar is enabled
 const PREVIEW_INTERVAL_MS: u32 = 45; // Lightweight hover-preview poll ONLY while hovering dock / preview
 const POPOVER_OUTSIDE_INTERVAL_MS: u32 = 30; // Lightweight click-outside/Esc dismiss ONLY while a bar popover is open (0% CPU when closed)
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PacerMode {
+    Idle,
+    AmbientEq,   // ~35fps lean cadence for background audio equalizer / thermal glow
+    FullRefresh, // Locked native monitor VBlank (up to 180Hz/240Hz) via DwmFlush!
+}
+
+/// DWM VBlank-locked animation pacer (auto-locks to 60/120/144/180/240Hz native monitor refresh).
+/// Parks completely on a `Condvar` when idle (0.00% CPU, zero kernel wakeups) and coalesces
+/// `WM_APP_VSYNC_TICK` via an `AtomicBool` so slow frames never pile up stale messages.
+struct VsyncPacer {
+    state: Arc<(Mutex<(PacerMode, bool)>, Condvar)>, // (mode, shutdown)
+    frame_pending: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl VsyncPacer {
+    fn start(target_hwnd: HWND, msg: u32) -> Self {
+        let state = Arc::new((Mutex::new((PacerMode::Idle, false)), Condvar::new()));
+        let frame_pending = Arc::new(AtomicBool::new(false));
+        let st_bg = Arc::clone(&state);
+        let fp_bg = Arc::clone(&frame_pending);
+        let hwnd_raw = target_hwnd.0 as isize;
+
+        let join = std::thread::Builder::new()
+            .name("bs-vsync-pacer".to_string())
+            .spawn(move || {
+                let (lock, cvar) = &*st_bg;
+                loop {
+                    let mode = {
+                        let mut guard = match lock.lock() {
+                            Ok(g) => g,
+                            Err(_) => break,
+                        };
+                        while guard.0 == PacerMode::Idle && !guard.1 {
+                            guard = match cvar.wait(guard) {
+                                Ok(g) => g,
+                                Err(_) => return,
+                            };
+                        }
+                        if guard.1 {
+                            break;
+                        }
+                        guard.0
+                    };
+
+                    match mode {
+                        PacerMode::FullRefresh => {
+                            // Block cleanly in Windows DWM until exact native monitor VBlank (e.g. 180Hz = 5.55ms)
+                            if unsafe { DwmFlush().is_err() } {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        }
+                        PacerMode::AmbientEq => {
+                            // ~35fps silky cadence for ambient audio equalizer (keeps CPU ~1% during music/Twitch!)
+                            std::thread::sleep(Duration::from_millis(28));
+                        }
+                        PacerMode::Idle => continue,
+                    }
+
+                    let still_active = lock
+                        .lock()
+                        .map(|g| g.0 != PacerMode::Idle && !g.1)
+                        .unwrap_or(false);
+                    if !still_active {
+                        continue;
+                    }
+                    if !fp_bg.swap(true, Ordering::AcqRel) && hwnd_raw != 0 {
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(hwnd_raw as *mut c_void),
+                                msg,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            state,
+            frame_pending,
+            join,
+        }
+    }
+
+    fn set_mode(&self, mode: PacerMode) {
+        let (lock, cvar) = &*self.state;
+        if let Ok(mut guard) = lock.lock() {
+            if guard.0 != mode {
+                let was_idle = guard.0 == PacerMode::Idle;
+                guard.0 = mode;
+                if mode != PacerMode::Idle {
+                    if was_idle {
+                        self.frame_pending.store(false, Ordering::Release);
+                    }
+                    cvar.notify_one();
+                }
+            }
+        }
+    }
+
+    fn clear_pending(&self) {
+        self.frame_pending.store(false, Ordering::Release);
+    }
+}
+
+impl Drop for VsyncPacer {
+    fn drop(&mut self) {
+        let (lock, cvar) = &*self.state;
+        if let Ok(mut guard) = lock.lock() {
+            guard.0 = PacerMode::Idle;
+            guard.1 = true;
+            cvar.notify_all();
+        }
+        if let Some(h) = self.join.take() {
+            let _ = h.join();
+        }
+    }
+}
 
 struct BarInstance {
     hwnd: HWND,
@@ -136,6 +309,7 @@ struct BarInstance {
     tracking_mouse: bool,
     hover_dip: Option<(f32, f32)>,
     dragging_slider: Option<(BsRect, Option<u32>)>,
+    dragging_controls_slider: Option<(BsRect, ControlsSliderKind)>,
     pending_snip_drag: Option<(f32, f32)>,
     pending_stash_drag: Option<(f32, f32, PathBuf)>,
     hit_map: BarHitMap,
@@ -163,6 +337,15 @@ struct AppState {
     tray_mgr: SystemTrayManager,
     win_key: WinKeyInterceptor,
     wallpaper: WallpaperSampler,
+    display_suite: DisplaySuiteConfig,
+    wallpaper_engine: WallpaperEngine,
+    window_mgr: WindowManager,
+    monitor_fader: MonitorFader,
+    clipboard_mgr: ClipboardManager,
+    live_tools: LiveToolsManager,
+    plugins: PluginRegistry,
+    ctl_server: CtlPipeServer,
+    clip_hotkey_registered: bool,
     apps: Vec<AppEntry>,
     app_dock_order: Vec<String>,
     tray_rebroadcast_done: bool,
@@ -175,12 +358,30 @@ struct AppState {
     active_alert: Option<PillAlert>,
     alert_copied_until: Option<Instant>,
     ai_popover_open: bool,
+    ai_pop_spring: UiSpring,
     perf_popover_open: bool,
+    perf_pop_spring: UiSpring,
     perf_tab: PerfTab,
     top_apps: Vec<TopResourceApp>,
     tray_popover_bar_idx: Option<usize>,
+    tray_pop_last_bar_idx: usize,
+    tray_pop_spring: UiSpring,
     tray_customize_mode: bool,
     tray_customize_scroll: usize,
+    quick_settings: QuickSettingsController,
+    calendar_hub: CalendarAndTodoHub,
+    controls_popover_bar_idx: Option<usize>,
+    controls_pop_last_bar_idx: usize,
+    controls_pop_spring: UiSpring,
+    controls_audio_list_open: bool,
+    cal_week_offset: i32,
+    cal_selected_date: CalDate,
+    pill_input_focus: PillInputFocus,
+    pill_input_text: String,
+    pill_input_bar_idx: Option<usize>,
+    power_menu_open: bool,
+    power_menu_spring: UiSpring,
+    power_confirm: Option<PowerMenuAction>,
     hover_dock_target: Option<(usize, u32, Instant)>,
     preview_leave_since: Option<Instant>,
     preview_timer_active: bool,
@@ -200,10 +401,13 @@ struct AppState {
     prev_outside_esc_down: bool,
     start_time: Instant,
     last_tick: Instant,
+    last_audio_eq_tick: Instant,
+    idle_since: Option<Instant>,
     last_apps_refresh: Instant,
     last_audio_refresh: Instant,
     config_dirty_since: Option<Instant>,
     anim_timer_active: bool,
+    vsync_pacer: VsyncPacer,
 }
 
 fn attach_parent_console() {
@@ -223,6 +427,21 @@ fn attach_parent_console() {
 }
 
 fn main() {
+    // Subcommand dispatch for `bloodshard ctl <cmd> ...` and `bloodshard mcp` (AI stdio MCP server)
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(first) = raw_args.first() {
+        if first.eq_ignore_ascii_case("ctl") {
+            attach_parent_console();
+            let code = run_ctl_cli(&raw_args[1..]);
+            std::process::exit(code);
+        }
+        if first.eq_ignore_ascii_case("mcp") {
+            attach_parent_console();
+            let code = run_mcp_stdio_server();
+            std::process::exit(code);
+        }
+    }
+
     let cli = CliOptions::parse_from_env();
 
     if cli.show_version {
@@ -442,6 +661,26 @@ fn sync_prtsc_hotkey(hwnd: HWND, enabled: bool, currently_reg: &mut bool) {
     }
 }
 
+fn sync_clip_hotkey(hwnd: HWND, enabled: bool, currently_reg: &mut bool) {
+    if enabled && !*currently_reg {
+        unsafe {
+            let ok = RegisterHotKey(
+                hwnd,
+                HOTKEY_CLIP_ID,
+                HOT_KEY_MODIFIERS((MOD_WIN | MOD_NOREPEAT).0),
+                0x56, // VK_V
+            )
+            .is_ok();
+            *currently_reg = ok;
+        }
+    } else if !enabled && *currently_reg {
+        unsafe {
+            let _ = UnregisterHotKey(hwnd, HOTKEY_CLIP_ID);
+        }
+        *currently_reg = false;
+    }
+}
+
 /// Positions a floating glass bar overlay cleanly inside the monitor on any edge (`Bottom`, `Top`, `Left`, `Right`):
 /// - Horizontal bars respect `rc_work.left .. rc_work.right` (never overlap docked side panels!).
 /// - Vertical Left/Right bars float cleanly along `rc_work.left` or `rc_work.right` centered vertically.
@@ -645,6 +884,7 @@ fn create_bar_instance(
         tracking_mouse: false,
         hover_dip: None,
         dragging_slider: None,
+        dragging_controls_slider: None,
         pending_snip_drag: None,
         pending_stash_drag: None,
         hit_map: BarHitMap::default(),
@@ -671,7 +911,9 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
     } else {
         None
     };
-    let reduced_motion = query_os_reduced_motion();
+    let reduced_motion = cfg_store
+        .config
+        .effective_reduced_motion(query_os_reduced_motion());
     let bs_cfg = cfg_store.config.to_bs_config_v3(reduced_motion);
     master_core.set_config_v3(&bs_cfg);
 
@@ -747,6 +989,35 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         WM_APP_WIN_KEY_SEARCH,
         cfg_store.config.replace_win_key && !cli.no_hotkey,
     );
+    let display_suite = DisplaySuiteConfig::load_or_default();
+    let wallpaper_engine = WallpaperEngine::new();
+    let window_mgr = WindowManager::start(
+        controller_hwnd,
+        WM_APP_WIN_SNAP,
+        WM_APP_WIN_SHOW,
+        WM_APP_WIN_FG,
+    );
+    let monitor_fader = MonitorFader::new();
+    let clipboard_mgr = ClipboardManager::start(
+        controller_hwnd,
+        cfg_store.config.clipboard_history_enabled,
+    );
+    let live_tools = LiveToolsManager::new(
+        controller_hwnd,
+        WM_APP_LIVE_TOOL,
+        cfg_store.config.live_search_tools_enabled,
+    );
+    let plugins = PluginRegistry::new();
+    let ctl_server = CtlPipeServer::start(controller_hwnd, WM_APP_CTL_CMD);
+    let mut clip_hotkey_registered = false;
+    sync_clip_hotkey(
+        controller_hwnd,
+        cfg_store.config.clipboard_win_v_hotkey,
+        &mut clip_hotkey_registered,
+    );
+    unsafe {
+        let _ = WTSRegisterSessionNotification(controller_hwnd, NOTIFY_FOR_THIS_SESSION);
+    }
     // Defer EnumWindows + HICON WIC decode to 16ms post-show warmup for fast startup
     let apps: Vec<AppEntry> = Vec::new();
 
@@ -785,7 +1056,8 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         bars.push(bar);
     }
 
-    let search_index = SearchIndex::new();
+    let mut search_index = SearchIndex::new();
+    search_index.merge_extension_items(plugins.to_search_items());
     register_search_hotkey(controller_hwnd, cfg_store.config.launcher_hotkey);
     let reg_hk = cfg_store.config.launcher_hotkey;
     let mut prtsc_reg = false;
@@ -798,8 +1070,13 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
     let init_home_tab = match cli.pill_tab {
         Some(1) => HomePanelTab::Stash,
         Some(2) => HomePanelTab::Calendar,
+        Some(3) => HomePanelTab::Todo,
         _ => HomePanelTab::SoundSuite,
     };
+    let mut quick_settings = QuickSettingsController::new();
+    quick_settings.refresh(cfg_store.config.controls_second_slider == CONTROLS_SLIDER2_BRIGHTNESS);
+    let calendar_hub = CalendarAndTodoHub::load(&cfg_store.config.calendar_ics_url);
+    let init_cal_date = current_local_date();
     let init_perf_tab = match cli.perf_tab {
         Some(1) => PerfTab::Ram,
         Some(2) => PerfTab::Gpu,
@@ -833,6 +1110,15 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         tray_mgr,
         win_key,
         wallpaper,
+        display_suite,
+        wallpaper_engine,
+        window_mgr,
+        monitor_fader,
+        clipboard_mgr,
+        live_tools,
+        plugins,
+        ctl_server,
+        clip_hotkey_registered,
         apps,
         app_dock_order: Vec::new(),
         tray_rebroadcast_done: false,
@@ -845,12 +1131,30 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         active_alert: None,
         alert_copied_until: None,
         ai_popover_open: cli.open_ai_popover,
+        ai_pop_spring: UiSpring::new(if cli.open_ai_popover { 1.0 } else { 0.0 }),
         perf_popover_open: cli.open_perf_popover,
+        perf_pop_spring: UiSpring::new(if cli.open_perf_popover { 1.0 } else { 0.0 }),
         perf_tab: init_perf_tab,
         top_apps: init_top_apps,
         tray_popover_bar_idx: if cli.open_tray_popover { Some(0) } else { None },
+        tray_pop_last_bar_idx: 0,
+        tray_pop_spring: UiSpring::new(if cli.open_tray_popover { 1.0 } else { 0.0 }),
         tray_customize_mode: cli.open_tray_customize,
         tray_customize_scroll: 0,
+        quick_settings,
+        calendar_hub,
+        controls_popover_bar_idx: if cli.open_controls { Some(0) } else { None },
+        controls_pop_last_bar_idx: 0,
+        controls_pop_spring: UiSpring::new(if cli.open_controls { 1.0 } else { 0.0 }),
+        controls_audio_list_open: false,
+        cal_week_offset: 0,
+        cal_selected_date: init_cal_date,
+        pill_input_focus: PillInputFocus::None,
+        pill_input_text: String::new(),
+        pill_input_bar_idx: None,
+        power_menu_open: cli.open_power_menu,
+        power_menu_spring: UiSpring::new(if cli.open_power_menu { 1.0 } else { 0.0 }),
+        power_confirm: None,
         hover_dock_target: None,
         preview_leave_since: None,
         preview_timer_active: false,
@@ -870,10 +1174,13 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         prev_outside_esc_down: false,
         start_time: Instant::now(),
         last_tick: Instant::now(),
+        last_audio_eq_tick: Instant::now(),
+        idle_since: None,
         last_apps_refresh: Instant::now(),
         last_audio_refresh: Instant::now(),
         config_dirty_since: None,
         anim_timer_active: false,
+        vsync_pacer: VsyncPacer::start(controller_hwnd, WM_APP_VSYNC_TICK),
     });
 
     let state_ptr = (&mut *state as *mut AppState) as isize;
@@ -894,8 +1201,11 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         SetTimer(controller_hwnd, TIMER_SLOW_ID, SLOW_INTERVAL_MS, None);
     }
 
-    if cli.expand_pill {
+    if cli.expand_pill || cli.open_controls {
         state.audio.refresh_full();
+        state.quick_settings.refresh(
+            state.cfg_store.config.controls_second_slider == CONTROLS_SLIDER2_BRIGHTNESS,
+        );
         state.render_all_bars();
     }
     if cli.open_launcher {
@@ -939,6 +1249,9 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
             .cloned();
         if let Some(app) = demo_app {
             state.open_preview_for_app(0, app);
+            if let Some(ref mut prev) = state.preview_popup {
+                prev.snap_open_for_cli(&state.gfx, &state.master_core, &state.cfg_store.config);
+            }
         }
     }
     if cli.open_context_menu {
@@ -959,6 +1272,9 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
                 .unwrap_or((bar.surface_w_dip * 0.5, bar.surface_h_dip - 24.0));
             let hwnd = bar.hwnd;
             state.show_bar_context_menu(hwnd, 0, cx, cy);
+            if let Some(ref mut menu) = state.context_menu {
+                menu.snap_open_for_cli(&state.gfx, &state.master_core, &state.cfg_store.config);
+            }
         }
     }
     if cli.test_pill_event {
@@ -1130,16 +1446,19 @@ impl BarInstance {
         }
     }
 
-    fn update_click_through_region(&mut self, edit_mode: bool) {
+    fn update_click_through_region(&mut self, edit_mode: bool, suspend_for_anim: bool) {
         let scale = self.dpi_scale();
-        if edit_mode && !self.bar_pos.is_vertical() {
+        // NEVER churn GDI SetWindowRgn per-frame mid-animation — WM_NCHITTEST already handles exact
+        // pixel-perfect click-through, and suspending GDI region rebuilds prevents synchronous DWM
+        // clip-tree stalls during 180Hz Pill/Popover springs!
+        if (edit_mode && !self.bar_pos.is_vertical()) || suspend_for_anim {
             let w_px = (self.surface_w_dip * scale).round() as i32;
             let h_px = (self.surface_h_dip * scale).round() as i32;
             let sig = vec![(0, 0, w_px, h_px)];
             if sig != self.last_region_sig {
                 self.last_region_sig = sig;
                 unsafe {
-                    let _ = SetWindowRgn(self.hwnd, HRGN::default(), true);
+                    let _ = SetWindowRgn(self.hwnd, HRGN::default(), false);
                 }
             }
             return;
@@ -1164,12 +1483,13 @@ impl BarInstance {
                 rects_px.push((left, top, right, bottom, rad));
             }
 
-            // Include expanded Sound Suite, System Tray Overflow, Performance Popover, AI Limits Popover, OR Living Pill Banner
+            // Include expanded Sound Suite, System Tray Overflow, Performance Popover, AI Limits Popover, Controls Flyout, OR Living Pill Banner
             for extra in [
                 self.hit_map.home_panel_rect,
                 self.hit_map.tray_popover_rect,
                 self.hit_map.perf_popover_rect,
                 self.hit_map.ai_popover_rect,
+                self.hit_map.controls_popover_rect,
                 self.hit_map.alert_banner_rect,
             ]
             .into_iter()
@@ -1201,7 +1521,7 @@ impl BarInstance {
                 let _ = CombineRgn(combined, combined, piece, RGN_OR);
                 let _ = DeleteObject(piece);
             }
-            let _ = SetWindowRgn(self.hwnd, combined, true);
+            let _ = SetWindowRgn(self.hwnd, combined, false);
         }
     }
 
@@ -1255,16 +1575,92 @@ impl AppState {
         v
     }
 
-    fn any_animating(&self) -> bool {
-        if self.master_core.is_animating() {
-            return true;
-        }
+    /// True ONLY when a burst/interactive spring (Search, Central Pill, Context Menus, Window
+    /// Previews, Popovers, Studio, or Pill Alert expand) is actively in flight — runs at full
+    /// unlocked 180Hz/240Hz DWM VBlank and defers 1Hz housekeeping so nothing ever hitches!
+    /// Explicitly excludes ambient audio equalizer so music/Twitch NEVER spins 180Hz!
+    fn has_interactive_animation(&self) -> bool {
         if self
             .launcher
             .as_ref()
             .map(|l| l.is_animating(&self.master_core))
             .unwrap_or(false)
         {
+            return true;
+        }
+        let st_studio = self.master_core.studio_get_state();
+        if (st_studio.open != 0 && st_studio.open_progress < 0.996)
+            || (st_studio.open == 0 && st_studio.open_progress > 0.004)
+        {
+            return true;
+        }
+        let pe = self.master_core.pill_get_event_state();
+        if (pe.active != 0 && pe.expand_progress < 0.996)
+            || (pe.active == 0 && pe.expand_progress > 0.004)
+        {
+            return true;
+        }
+        if self
+            .context_menu
+            .as_ref()
+            .map(|m| m.is_animating())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        if self
+            .preview_popup
+            .as_ref()
+            .map(|p| p.is_animating())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        if self
+            .studio
+            .as_ref()
+            .map(|s| s.is_preview_animating())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        if !self.perf_pop_spring.is_settled()
+            || !self.tray_pop_spring.is_settled()
+            || !self.ai_pop_spring.is_settled()
+            || !self.controls_pop_spring.is_settled()
+            || !self.power_menu_spring.is_settled()
+        {
+            return true;
+        }
+        if self.edit_mode_active {
+            return false;
+        }
+        self.bars.iter().any(|b| {
+            let p = b.core.get_pill();
+            (p.is_open != 0 && p.open_t < 0.996) || (p.is_open == 0 && p.open_t > 0.004)
+        })
+    }
+
+    fn desired_pacer_mode(&self) -> PacerMode {
+        if self.has_interactive_animation() {
+            return PacerMode::FullRefresh;
+        }
+        if self.edit_mode_active {
+            return PacerMode::Idle;
+        }
+        // Mouse hovering over a bar (dock icon lift / shard hover) runs at full 180Hz too!
+        if self.bars.iter().any(|b| b.hover_dip.is_some() && b.core.is_animating()) {
+            return PacerMode::FullRefresh;
+        }
+        if self.any_animating() {
+            PacerMode::AmbientEq
+        } else {
+            PacerMode::Idle
+        }
+    }
+
+    fn any_animating(&self) -> bool {
+        if self.has_interactive_animation() {
             return true;
         }
         if self.edit_mode_active {
@@ -1278,19 +1674,20 @@ impl AppState {
 
     fn sync_anim_timer(&mut self) {
         self.sync_popover_outside_timer();
-        let want = self.any_animating();
+        let mode = self.desired_pacer_mode();
+        let want = mode != PacerMode::Idle;
+        self.vsync_pacer.set_mode(mode);
         if want && !self.anim_timer_active {
             self.last_tick = Instant::now();
-            unsafe {
-                SetTimer(self.controller_hwnd, TIMER_ANIM_ID, ANIM_INTERVAL_MS, None);
-            }
+            self.idle_since = None;
             self.anim_timer_active = true;
         } else if !want && self.anim_timer_active {
-            unsafe {
-                let _ = KillTimer(self.controller_hwnd, TIMER_ANIM_ID);
-            }
             self.anim_timer_active = false;
-            self.gfx.trim_memory();
+            self.idle_since = Some(Instant::now());
+            // Tighten GDI click-through regions cleanly once springs settle (zero mid-flight churn!)
+            for bar in &mut self.bars {
+                bar.update_click_through_region(self.edit_mode_active, false);
+            }
         }
     }
 
@@ -1309,30 +1706,43 @@ impl AppState {
         let local_st = unsafe { GetLocalTime() };
         let local_date = (local_st.wYear, local_st.wMonth, local_st.wDay, local_st.wDayOfWeek);
 
+        let popover_anim = !self.perf_pop_spring.is_settled()
+            || !self.tray_pop_spring.is_settled()
+            || !self.ai_pop_spring.is_settled()
+            || !self.controls_pop_spring.is_settled()
+            || !self.power_menu_spring.is_settled();
+
         if let Some(bar) = self.bars.get_mut(idx) {
             let mon_pos = cfg.effective_position_for_monitor(bar.monitor.index);
+            let mon_mask = cfg.effective_shards_for_monitor(bar.monitor.index);
             bar.ensure_surface_matches_bounds(mon_pos, self.replacing_taskbar);
             let audio_render = bar.core.get_audio_render();
             let net_render = bar.core.get_network_render();
             let pill_event = bar.core.pill_get_event_state();
-            let edit_state = bar.core.edit_get_state();
+            let edit_state = if self.edit_mode_active {
+                bar.core.edit_get_state()
+            } else {
+                BsEditState::default()
+            };
             let mut guides = Vec::new();
-            for gi in 0..edit_state.guide_count.min(BS_MAX_SNAP_GUIDES) {
-                if let Some(g) = bar.core.edit_get_guide(gi) {
-                    guides.push(g);
-                }
-            }
             let mut overrides = Vec::new();
-            for sid in [
-                BS_SHARD_SEARCH,
-                BS_SHARD_APPS,
-                BS_SHARD_PILL,
-                BS_SHARD_TELEMETRY,
-                BS_SHARD_TRAY,
-                BS_SHARD_AI,
-            ] {
-                if let Some(ov) = bar.core.edit_get_shard_override(sid) {
-                    overrides.push(ov);
+            if self.edit_mode_active {
+                for gi in 0..edit_state.guide_count.min(BS_MAX_SNAP_GUIDES) {
+                    if let Some(g) = bar.core.edit_get_guide(gi) {
+                        guides.push(g);
+                    }
+                }
+                for sid in [
+                    BS_SHARD_SEARCH,
+                    BS_SHARD_APPS,
+                    BS_SHARD_PILL,
+                    BS_SHARD_TELEMETRY,
+                    BS_SHARD_TRAY,
+                    BS_SHARD_AI,
+                ] {
+                    if let Some(ov) = bar.core.edit_get_shard_override(sid) {
+                        overrides.push(ov);
+                    }
                 }
             }
 
@@ -1342,10 +1752,14 @@ impl AppState {
                 telemetry_raw: &self.telemetry.latest,
                 perf_history: &self.telemetry.history,
                 top_apps: &self.top_apps,
-                perf_popover_open: self.perf_popover_open && idx == 0,
+                perf_popover_open: (self.perf_popover_open || self.perf_pop_spring.position > 0.01)
+                    && idx == 0,
+                perf_pop_t: self.perf_pop_spring.position.clamp(0.0, 1.0),
                 perf_tab: self.perf_tab,
                 tray_entries: self.tray_mgr.entries(),
-                tray_popover_open: self.tray_popover_bar_idx == Some(idx),
+                tray_popover_open: (self.tray_popover_bar_idx == Some(idx))
+                    || (self.tray_pop_spring.position > 0.01 && self.tray_pop_last_bar_idx == idx),
+                tray_pop_t: self.tray_pop_spring.position.clamp(0.0, 1.0),
                 tray_customize_mode: self.tray_customize_mode,
                 tray_customize_scroll: self.tray_customize_scroll,
                 ai_data: &ai_snap,
@@ -1358,7 +1772,26 @@ impl AppState {
                 pill_event,
                 active_alert: self.active_alert.as_ref(),
                 alert_copied_flash: copied_flash,
-                ai_popover_open: self.ai_popover_open && idx == 0,
+                ai_popover_open: (self.ai_popover_open || self.ai_pop_spring.position > 0.01)
+                    && idx == 0,
+                ai_pop_t: self.ai_pop_spring.position.clamp(0.0, 1.0),
+                show_controls_shard: mon_mask.controls,
+                controls_popover_open: (self.controls_popover_bar_idx == Some(idx))
+                    || (self.controls_pop_spring.position > 0.01
+                        && self.controls_pop_last_bar_idx == idx),
+                controls_pop_t: self.controls_pop_spring.position.clamp(0.0, 1.0),
+                controls_audio_list_open: self.controls_audio_list_open,
+                quick_settings: self.quick_settings.snapshot(),
+                oled_dimmer_enabled: self.display_suite.monitor_fade.enabled,
+                oled_dimmer_opacity_pct: self.display_suite.monitor_fade.opacity_pct,
+                calendar_hub: &self.calendar_hub,
+                cal_week_offset: self.cal_week_offset,
+                cal_selected_date: self.cal_selected_date,
+                pill_input_focus: self.pill_input_focus,
+                pill_input_text: &self.pill_input_text,
+                power_menu_open: self.power_menu_open,
+                power_menu_t: self.power_menu_spring.position.clamp(0.0, 1.0),
+                power_confirm: self.power_confirm,
                 home_tab: self.home_tab,
                 stash_items: &self.stash_items,
                 local_date,
@@ -1373,7 +1806,8 @@ impl AppState {
             if let Ok(hm) = render_frame(&self.gfx, &mut bar.surface, &bar.core, &fctx) {
                 bar.hit_map = hm;
             }
-            bar.update_click_through_region(self.edit_mode_active);
+            let bar_in_motion = popover_anim || bar.core.is_animating();
+            bar.update_click_through_region(self.edit_mode_active, bar_in_motion);
         }
     }
 
@@ -1417,6 +1851,7 @@ impl AppState {
         self.perf_popover_open
             || self.ai_popover_open
             || self.tray_popover_bar_idx.is_some()
+            || self.controls_popover_bar_idx.is_some()
             || self.bars.iter().any(|b| b.core.get_pill().is_open != 0)
     }
 
@@ -1444,7 +1879,8 @@ impl AppState {
             && !self.cfg_store.cli.expand_pill
             && !self.cfg_store.cli.open_perf_popover
             && !self.cfg_store.cli.open_tray_popover
-            && !self.cfg_store.cli.open_ai_popover;
+            && !self.cfg_store.cli.open_ai_popover
+            && !self.cfg_store.cli.open_controls;
         if want && !self.popover_outside_timer_active {
             unsafe {
                 let l_down = (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0;
@@ -1472,18 +1908,40 @@ impl AppState {
 
     fn close_all_bar_popovers(&mut self) {
         let mut changed = false;
+        let (k, c) = self.cfg_store.config.effective_spring_params();
         if self.perf_popover_open {
             self.perf_popover_open = false;
+            self.perf_pop_spring.set_params(k, c);
+            self.perf_pop_spring.target = 0.0;
             changed = true;
         }
         if self.ai_popover_open {
             self.ai_popover_open = false;
+            self.ai_pop_spring.set_params(k, c);
+            self.ai_pop_spring.target = 0.0;
             changed = true;
         }
         if self.tray_popover_bar_idx.is_some() {
             self.tray_popover_bar_idx = None;
             self.tray_customize_mode = false;
             self.tray_customize_scroll = 0;
+            self.tray_pop_spring.set_params(k, c);
+            self.tray_pop_spring.target = 0.0;
+            changed = true;
+        }
+        if self.controls_popover_bar_idx.is_some() {
+            self.controls_popover_bar_idx = None;
+            self.controls_audio_list_open = false;
+            self.controls_pop_spring.set_params(k, c);
+            self.controls_pop_spring.target = 0.0;
+            changed = true;
+        }
+        self.blur_pill_input();
+        if self.power_menu_open || self.power_menu_spring.position > 0.01 {
+            self.power_menu_open = false;
+            self.power_confirm = None;
+            self.power_menu_spring.set_params(k, c);
+            self.power_menu_spring.target = 0.0;
             changed = true;
         }
         for bar in &mut self.bars {
@@ -1493,6 +1951,7 @@ impl AppState {
             }
         }
         if changed {
+            self.last_tick = Instant::now();
             self.render_all_bars();
             self.sync_anim_timer();
         }
@@ -1540,6 +1999,7 @@ impl AppState {
                 || hm.tray_popover_rect.map(|r| rect_contains(r, lx, ly)).unwrap_or(false)
                 || hm.perf_popover_rect.map(|r| rect_contains(r, lx, ly)).unwrap_or(false)
                 || hm.ai_popover_rect.map(|r| rect_contains(r, lx, ly)).unwrap_or(false)
+                || hm.controls_popover_rect.map(|r| rect_contains(r, lx, ly)).unwrap_or(false)
                 || hm.alert_banner_rect.map(|r| rect_contains(r, lx, ly)).unwrap_or(false)
                 || hm.shard_rects.iter().any(|(_, r)| rect_contains(*r, lx, ly))
             {
@@ -1607,10 +2067,21 @@ impl AppState {
     fn toggle_ai_popover(&mut self) {
         self.close_context_menu();
         self.close_preview_popup();
+        let (k, c) = self.cfg_store.config.effective_spring_params();
         self.ai_popover_open = !self.ai_popover_open;
+        self.ai_pop_spring.set_params(k, c);
         if self.ai_popover_open {
             self.perf_popover_open = false;
+            self.perf_pop_spring.snap(0.0);
             self.tray_popover_bar_idx = None;
+            self.tray_pop_spring.snap(0.0);
+            self.controls_popover_bar_idx = None;
+            self.controls_pop_spring.snap(0.0);
+            self.controls_audio_list_open = false;
+            self.blur_pill_input();
+            self.ai_pop_spring.target = 1.0;
+            self.ai_pop_spring.impulse(1.8);
+            self.ai_pop_spring.step(1.0 / 120.0);
             // Close expanded Home Panel if open so popovers don't overlap
             for bar in &mut self.bars {
                 if bar.core.get_pill().is_open != 0 {
@@ -1618,7 +2089,10 @@ impl AppState {
                 }
             }
             self.bring_bar_to_top(0);
+        } else {
+            self.ai_pop_spring.target = 0.0;
         }
+        self.last_tick = Instant::now();
         self.render_all_bars();
         self.sync_anim_timer();
     }
@@ -1626,13 +2100,28 @@ impl AppState {
     fn toggle_perf_popover(&mut self, tab: PerfTab) {
         self.close_context_menu();
         self.close_preview_popup();
+        let (k, c) = self.cfg_store.config.effective_spring_params();
+        self.perf_pop_spring.set_params(k, c);
         if self.perf_popover_open && self.perf_tab == tab {
             self.perf_popover_open = false;
+            self.perf_pop_spring.target = 0.0;
         } else {
+            let was_open = self.perf_popover_open;
             self.perf_tab = tab;
             self.perf_popover_open = true;
             self.ai_popover_open = false;
+            self.ai_pop_spring.snap(0.0);
             self.tray_popover_bar_idx = None;
+            self.tray_pop_spring.snap(0.0);
+            self.controls_popover_bar_idx = None;
+            self.controls_pop_spring.snap(0.0);
+            self.controls_audio_list_open = false;
+            self.blur_pill_input();
+            self.perf_pop_spring.target = 1.0;
+            if !was_open {
+                self.perf_pop_spring.impulse(1.8);
+                self.perf_pop_spring.step(1.0 / 120.0);
+            }
             // Close expanded Home Panel so popovers never overlap
             for bar in &mut self.bars {
                 if bar.core.get_pill().is_open != 0 {
@@ -1644,6 +2133,7 @@ impl AppState {
                 .sample_top_resource_apps(self.perf_tab == PerfTab::Cpu, 3);
             self.bring_bar_to_top(0);
         }
+        self.last_tick = Instant::now();
         self.render_all_bars();
         self.sync_anim_timer();
     }
@@ -1651,16 +2141,30 @@ impl AppState {
     fn toggle_tray_popover(&mut self, bar_idx: usize) {
         self.close_context_menu();
         self.close_preview_popup();
+        let (k, c) = self.cfg_store.config.effective_spring_params();
+        self.tray_pop_spring.set_params(k, c);
         if self.tray_popover_bar_idx == Some(bar_idx) {
             self.tray_popover_bar_idx = None;
             self.tray_customize_mode = false;
             self.tray_customize_scroll = 0;
+            self.tray_pop_spring.target = 0.0;
         } else {
             self.tray_popover_bar_idx = Some(bar_idx);
+            self.tray_pop_last_bar_idx = bar_idx;
             self.tray_customize_mode = false;
             self.tray_customize_scroll = 0;
             self.perf_popover_open = false;
+            self.perf_pop_spring.snap(0.0);
             self.ai_popover_open = false;
+            self.ai_pop_spring.snap(0.0);
+            self.controls_popover_bar_idx = None;
+            self.controls_pop_spring.snap(0.0);
+            self.controls_audio_list_open = false;
+            self.blur_pill_input();
+            self.tray_pop_spring.snap(0.0);
+            self.tray_pop_spring.target = 1.0;
+            self.tray_pop_spring.impulse(1.8);
+            self.tray_pop_spring.step(1.0 / 120.0);
             for bar in &mut self.bars {
                 if bar.core.get_pill().is_open != 0 {
                     bar.core.toggle_pill();
@@ -1670,8 +2174,261 @@ impl AppState {
             self.sync_tray_to_bars();
             self.bring_bar_to_top(bar_idx);
         }
+        self.last_tick = Instant::now();
         self.render_all_bars();
         self.sync_anim_timer();
+    }
+
+    fn toggle_controls_popover(&mut self, bar_idx: usize) {
+        self.close_context_menu();
+        self.close_preview_popup();
+        self.blur_pill_input();
+        let (k, c) = self.cfg_store.config.effective_spring_params();
+        self.controls_pop_spring.set_params(k, c);
+        if self.controls_popover_bar_idx == Some(bar_idx) {
+            self.controls_popover_bar_idx = None;
+            self.controls_audio_list_open = false;
+            self.controls_pop_spring.target = 0.0;
+        } else {
+            self.controls_popover_bar_idx = Some(bar_idx);
+            self.controls_pop_last_bar_idx = bar_idx;
+            self.controls_audio_list_open = false;
+            self.perf_popover_open = false;
+            self.perf_pop_spring.snap(0.0);
+            self.ai_popover_open = false;
+            self.ai_pop_spring.snap(0.0);
+            self.tray_popover_bar_idx = None;
+            self.tray_pop_spring.snap(0.0);
+            self.tray_customize_mode = false;
+            self.controls_pop_spring.snap(0.0);
+            self.controls_pop_spring.target = 1.0;
+            self.controls_pop_spring.impulse(1.8);
+            self.controls_pop_spring.step(1.0 / 120.0);
+            for bar in &mut self.bars {
+                if bar.core.get_pill().is_open != 0 {
+                    bar.core.toggle_pill();
+                }
+            }
+            self.quick_settings.refresh(
+                self.cfg_store.config.controls_second_slider == CONTROLS_SLIDER2_BRIGHTNESS,
+            );
+            self.audio.refresh_full();
+            self.sync_audio_to_cores();
+            self.bring_bar_to_top(bar_idx);
+        }
+        self.last_tick = Instant::now();
+        self.render_all_bars();
+        self.sync_anim_timer();
+    }
+
+    fn set_pill_input_focus(&mut self, bar_idx: usize, focus: PillInputFocus) {
+        if focus == PillInputFocus::None {
+            self.blur_pill_input();
+            return;
+        }
+        if self.pill_input_focus != focus {
+            self.pill_input_text.clear();
+        }
+        self.pill_input_focus = focus;
+        if let Some(prev_idx) = self.pill_input_bar_idx {
+            if prev_idx != bar_idx {
+                self.restore_bar_noactivate(prev_idx);
+            }
+        }
+        self.pill_input_bar_idx = Some(bar_idx);
+        if let Some(bar) = self.bars.get(bar_idx) {
+            unsafe {
+                let mut ex = GetWindowLongPtrW(bar.hwnd, GWL_EXSTYLE) as u32;
+                ex &= !WS_EX_NOACTIVATE.0;
+                SetWindowLongPtrW(bar.hwnd, GWL_EXSTYLE, ex as isize);
+                let _ = SetWindowPos(
+                    bar.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                );
+                let _ = SetForegroundWindow(bar.hwnd);
+                let _ = SetFocus(bar.hwnd);
+            }
+        }
+        self.render_all_bars();
+    }
+
+    fn restore_bar_noactivate(&self, bar_idx: usize) {
+        if self.edit_mode_active {
+            return;
+        }
+        if let Some(bar) = self.bars.get(bar_idx) {
+            unsafe {
+                let mut ex = GetWindowLongPtrW(bar.hwnd, GWL_EXSTYLE) as u32;
+                ex |= WS_EX_NOACTIVATE.0;
+                SetWindowLongPtrW(bar.hwnd, GWL_EXSTYLE, ex as isize);
+                let _ = SetWindowPos(
+                    bar.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+
+    fn blur_pill_input(&mut self) {
+        if self.pill_input_focus == PillInputFocus::None && self.pill_input_bar_idx.is_none() {
+            return;
+        }
+        self.pill_input_focus = PillInputFocus::None;
+        if let Some(prev_idx) = self.pill_input_bar_idx.take() {
+            self.restore_bar_noactivate(prev_idx);
+        }
+    }
+
+    fn handle_controls_action(&mut self, act: ControlsHitAction) {
+        match act {
+            ControlsHitAction::OpenNetwork => {
+                self.quick_settings.open_network_settings();
+                self.close_all_bar_popovers();
+            }
+            ControlsHitAction::OpenBluetooth => {
+                self.quick_settings.open_bluetooth_settings();
+                self.close_all_bar_popovers();
+            }
+            ControlsHitAction::ToggleAudioList => {
+                self.controls_audio_list_open = !self.controls_audio_list_open;
+                if self.controls_audio_list_open {
+                    self.audio.refresh_full();
+                    self.sync_audio_to_cores();
+                }
+                self.render_all_bars();
+            }
+            ControlsHitAction::SwitchAudioDevice(dev_id) => {
+                self.handle_home_button_action(0, HomeHitAction::SwitchAudioDevice(dev_id));
+            }
+            ControlsHitAction::CyclePowerPlan => {
+                let plan = self.quick_settings.cycle_power_plan();
+                self.render_all_bars();
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AudioToast,
+                    title: format!("Power Plan → {}", plan.label()),
+                    subtitle: "Active Windows power scheme updated".to_string(),
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 3.0,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+            }
+            ControlsHitAction::ToggleMasterMute => {
+                let cur_muted = self.audio.snapshot().master_muted;
+                self.audio
+                    .set_master_volume(if cur_muted { 0.65 } else { 0.0 });
+                self.audio.refresh_full();
+                self.sync_audio_to_cores();
+                self.render_all_bars();
+            }
+            ControlsHitAction::ToggleTheme => {
+                self.handle_home_button_action(0, HomeHitAction::ToggleTheme);
+            }
+            ControlsHitAction::ToggleOledDimmer => {
+                self.handle_host_command(HostCommand::ToggleMonitorDimmer(None));
+                self.render_all_bars();
+            }
+            ControlsHitAction::CaptureSnip => {
+                self.close_all_bar_popovers();
+                self.monitors = enumerate_monitors();
+                let mon = active_monitor(&self.monitors).clone();
+                if let Some(alert) = self.stash.capture_active_monitor(mon.rc_monitor) {
+                    self.stash_items = list_recent_stash(8);
+                    self.push_pill_alert(alert);
+                }
+            }
+            ControlsHitAction::ColorPicker => {
+                if let Some((r, g, b, hex)) = QuickSettingsController::sample_cursor_color() {
+                    write_clipboard_unicode(self.controller_hwnd, &hex);
+                    self.push_pill_alert(PillAlert {
+                        kind: PillAlertKind::AudioToast,
+                        title: format!("Copied Color {hex}"),
+                        subtitle: format!("RGB({r}, {g}, {b}) sampled at cursor"),
+                        status: "info".to_string(),
+                        focus_window: String::new(),
+                        file_path: None,
+                        ttl_secs: 3.5,
+                        thumb_w: 0,
+                        thumb_h: 0,
+                        thumb_pbgra: Vec::new(),
+                    });
+                }
+            }
+            ControlsHitAction::OpenNightLight => {
+                self.quick_settings.open_night_light_settings();
+                self.close_all_bar_popovers();
+            }
+            ControlsHitAction::ToggleMicMute => {
+                self.audio.toggle_mic_mute();
+                self.sync_audio_to_cores();
+                self.render_all_bars();
+            }
+            ControlsHitAction::ToggleSoloComms => {
+                let fg_pid = get_foreground_pid();
+                self.audio.toggle_solo_comms(fg_pid);
+                self.sync_audio_to_cores();
+                self.render_all_bars();
+            }
+            ControlsHitAction::OpenDisplayCast => {
+                self.quick_settings.open_display_cast();
+                self.close_all_bar_popovers();
+            }
+            ControlsHitAction::LockPc => {
+                self.close_all_bar_popovers();
+                self.quick_settings.lock_workstation();
+            }
+            ControlsHitAction::OpenStudio => {
+                self.close_all_bar_popovers();
+                self.open_studio_ui(None);
+            }
+            ControlsHitAction::SleepPc => {
+                self.close_all_bar_popovers();
+                self.quick_settings.sleep_pc();
+            }
+        }
+    }
+
+    fn apply_controls_slider_drag(
+        &mut self,
+        sl_rect: BsRect,
+        kind: ControlsSliderKind,
+        x_dip: f32,
+    ) {
+        let frac = ((x_dip - sl_rect.x) / sl_rect.w.max(1.0)).clamp(0.0, 1.0);
+        match kind {
+            ControlsSliderKind::MasterVolume => {
+                self.audio.set_master_volume(frac);
+                self.sync_audio_to_cores();
+            }
+            ControlsSliderKind::OledDimmerOpacity => {
+                let pct = (10.0 + frac * 80.0).round().clamp(10.0, 90.0) as u8;
+                self.display_suite.monitor_fade.opacity_pct = pct;
+                self.display_suite.monitor_fade.enabled = true;
+                self.monitor_fader.sync(
+                    &self.monitors,
+                    &self.display_suite.monitor_fade,
+                    &self.last_game_focus,
+                );
+            }
+            ControlsSliderKind::MonitorBrightness => {
+                let pct = (frac * 100.0).round().clamp(0.0, 100.0) as u32;
+                let _ = self.quick_settings.set_brightness(pct);
+            }
+        }
+        self.render_all_bars();
     }
 
     fn close_preview_popup(&mut self) {
@@ -1796,7 +2553,9 @@ impl AppState {
             );
         }
         self.preview_leave_since = None;
+        self.last_tick = Instant::now();
         self.sync_preview_timer();
+        self.sync_anim_timer();
     }
 
     fn on_preview_tick(&mut self) {
@@ -1983,6 +2742,8 @@ impl AppState {
         let any_overlay_open = self.edit_mode_active
             || self.perf_popover_open
             || self.ai_popover_open
+            || self.tray_popover_bar_idx.is_some()
+            || self.controls_popover_bar_idx.is_some()
             || self.active_alert.is_some()
             || self.bars.iter().any(|b| b.core.get_pill().is_open != 0)
             || self
@@ -2053,6 +2814,9 @@ impl AppState {
             self.ai_popover_open = false;
             self.perf_popover_open = false;
             self.tray_popover_bar_idx = None;
+            self.controls_popover_bar_idx = None;
+            self.controls_audio_list_open = false;
+            self.blur_pill_input();
         }
         self.master_core.edit_set_active(active);
         for bar in &mut self.bars {
@@ -2131,7 +2895,8 @@ impl AppState {
         self.cfg_store.config = new_cfg;
         set_custom_stash_dir(&self.cfg_store.config.stash_dir);
         self.gfx.set_font_family(&self.cfg_store.config.ui_font_family);
-        let reduced = query_os_reduced_motion();
+        let os_reduced = query_os_reduced_motion();
+        let reduced = self.cfg_store.config.effective_reduced_motion(os_reduced);
         let bs_cfg = self.cfg_store.config.to_bs_config_v3(reduced);
 
         // Live Taskbar Replacement & Full-Height Maximized Windows toggle from Studio!
@@ -2202,6 +2967,13 @@ impl AppState {
             self.cfg_store.config.ai_limits_label.clone(),
             self.cfg_store.config.ai_poll_interval_secs,
         );
+        self.calendar_hub
+            .set_ics_url(&self.cfg_store.config.calendar_ics_url);
+        if self.controls_popover_bar_idx.is_some()
+            && self.cfg_store.config.controls_second_slider == CONTROLS_SLIDER2_BRIGHTNESS
+        {
+            self.quick_settings.refresh(true);
+        }
 
         if self.cfg_store.config.launcher_hotkey != old_hk {
             register_search_hotkey(self.controller_hwnd, self.cfg_store.config.launcher_hotkey);
@@ -2212,6 +2984,14 @@ impl AppState {
             self.cfg_store.config.single_monitor_prtsc,
             &mut self.prtsc_registered,
         );
+        sync_clip_hotkey(
+            self.controller_hwnd,
+            self.cfg_store.config.clipboard_win_v_hotkey,
+            &mut self.clip_hotkey_registered,
+        );
+        self.clipboard_mgr
+            .set_enabled(self.cfg_store.config.clipboard_history_enabled);
+        self.live_tools.enabled = self.cfg_store.config.live_search_tools_enabled;
 
         if self.cfg_store.config.monitor_mode != old_mode
             || self.cfg_store.config.target_monitor != old_target
@@ -2296,7 +3076,10 @@ impl AppState {
             Ok(h) => h,
             Err(_) => return,
         };
-        let reduced = query_os_reduced_motion();
+        let reduced = self
+            .cfg_store
+            .config
+            .effective_reduced_motion(query_os_reduced_motion());
         let wp_col = self.wallpaper.current_color();
         let media_snap = self.media.snapshot();
         let ai_snap = self.ai_monitor.snapshot();
@@ -2357,6 +3140,8 @@ impl AppState {
                 self.bg_index_rx = None;
                 if let Some(ref mut l) = self.launcher {
                     if l.is_open() {
+                        // Re-run active query against the freshly synced items so results never drop to 0!
+                        self.master_core.launcher_set_query(l.current_query());
                         let _ = l.sync_and_render(
                             &self.gfx,
                             &self.master_core,
@@ -2444,7 +3229,14 @@ impl AppState {
             &self.cfg_store.config.user_greeting_name,
             self.cfg_store.config.backdrop_blur,
         );
-        launcher.open(&mon, origin_rect, &self.master_core, &mut self.search_index);
+        let center_pop = self.cfg_store.config.search_morph_anim == BS_SEARCH_ANIM_CENTER_POP;
+        launcher.open(
+            &mon,
+            origin_rect,
+            center_pop,
+            &self.master_core,
+            &mut self.search_index,
+        );
         if let Some(q) = initial_query {
             launcher.set_query(q, &self.master_core);
         }
@@ -2460,8 +3252,13 @@ impl AppState {
         }
 
         // Draw frame 0 BEFORE revealing the HWND so there is ZERO stale pop-in!
-        let _ = launcher.sync_and_render(&self.gfx, &self.master_core, &mut self.search_index);
-        launcher.reveal();
+        self.push_v1_tools_to_launcher();
+        let _ = self
+            .launcher
+            .as_mut()
+            .unwrap()
+            .sync_and_render(&self.gfx, &self.master_core, &mut self.search_index);
+        self.launcher.as_mut().unwrap().reveal();
 
         // ALWAYS reset last_tick so frame 1 gets a genuine 8ms (~120fps) step!
         self.last_tick = Instant::now();
@@ -2483,12 +3280,20 @@ impl AppState {
         let mon = active_monitor(&self.monitors).clone();
         let names = self.profile_store.profile_names();
         studio.sync_profiles(self.profile_store.active_profile(), &names);
+        let live_modes = query_live_display_modes();
+        studio.sync_v1_suite(
+            &self.display_suite,
+            &live_modes,
+            self.plugins.extension_count(),
+            self.plugins.plugin_count(),
+        );
         let wd_active = self
             .taskbar_guard
             .as_ref()
             .map(|g| g.watchdog_active())
             .unwrap_or(false);
         studio.set_taskbar_status(self.replacing_taskbar, wd_active);
+        studio.set_os_reduced_motion(query_os_reduced_motion());
         studio.open(
             &mon,
             &self.cfg_store.config,
@@ -2498,10 +3303,15 @@ impl AppState {
         if let Some(t) = tab {
             studio.set_tab(t, &self.master_core);
         }
-        for _ in 0..24 {
-            self.master_core.tick(1.0 / 60.0);
+        if self.cfg_store.cli.open_studio {
+            for _ in 0..24 {
+                self.master_core.tick(1.0 / 60.0);
+            }
+        } else {
+            self.master_core.tick(1.0 / 120.0);
         }
         let _ = studio.render(&self.gfx, &self.master_core);
+        self.last_tick = Instant::now();
         self.sync_anim_timer();
     }
 
@@ -2617,6 +3427,491 @@ impl AppState {
                     .args(["user32.dll,LockWorkStation"])
                     .spawn();
             }
+            HostCommand::SnapWindowZone(dir) => {
+                let _ = snap_foreground_to_zone(
+                    &self.master_core,
+                    &self.monitors,
+                    &self.cfg_store.config,
+                    &self.display_suite,
+                    dir,
+                );
+            }
+            HostCommand::MoveWindowMonitor(delta) => {
+                let _ = move_foreground_to_monitor(&self.monitors, delta, false);
+            }
+            HostCommand::CenterWindow => {
+                let _ = center_foreground_window(&self.monitors);
+            }
+            HostCommand::ToggleWindowOnTop => {
+                let _ = toggle_foreground_always_on_top();
+            }
+            HostCommand::ToggleWindowTransparency => {
+                let _ = toggle_foreground_transparency();
+            }
+            HostCommand::ToggleMonitorDimmer(explicit) => {
+                self.display_suite.monitor_fade.enabled =
+                    explicit.unwrap_or(!self.display_suite.monitor_fade.enabled);
+                let _ = self.display_suite.save();
+                self.monitor_fader.sync(
+                    &self.monitors,
+                    &self.display_suite.monitor_fade,
+                    &self.last_game_focus,
+                );
+                let label = if self.display_suite.monitor_fade.enabled {
+                    "OLED Monitor Dimmer: ON"
+                } else {
+                    "OLED Monitor Dimmer: OFF"
+                };
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AudioToast,
+                    title: label.to_string(),
+                    subtitle: format!(
+                        "{}% opacity · never dims active games",
+                        self.display_suite.monitor_fade.opacity_pct
+                    ),
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 3.0,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+            }
+            HostCommand::ApplyWallpapers { advance_slide } => {
+                let applied = self.wallpaper_engine.apply_all(
+                    &self.master_core,
+                    &self.monitors,
+                    &mut self.display_suite,
+                    true,
+                    advance_slide,
+                );
+                if applied {
+                    self.refresh_wallpaper_tint();
+                }
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AudioToast,
+                    title: if applied {
+                        "Wallpapers Applied".to_string()
+                    } else {
+                        "No Per-Monitor Wallpapers Configured".to_string()
+                    },
+                    subtitle: self.wallpaper_engine.last_status.clone(),
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 3.5,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+            }
+            HostCommand::SaveWindowLayout(name) => {
+                let prof = capture_window_position_profile(&name);
+                let count = prof.windows.len();
+                self.display_suite
+                    .window_profiles
+                    .retain(|p| !p.name.eq_ignore_ascii_case(&name));
+                self.display_suite.window_profiles.push(prof);
+                let _ = self.display_suite.save();
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AudioToast,
+                    title: format!("Saved Layout \"{name}\""),
+                    subtitle: format!("Captured {count} open windows across monitors"),
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 3.5,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+            }
+            HostCommand::RestoreWindowLayout(name) => {
+                let found = self
+                    .display_suite
+                    .window_profiles
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                    .cloned();
+                if let Some(prof) = found {
+                    let count = restore_window_position_profile(&prof);
+                    self.push_pill_alert(PillAlert {
+                        kind: PillAlertKind::AudioToast,
+                        title: format!("Restored Layout \"{}\"", prof.name),
+                        subtitle: format!("Repositioned {count} open windows"),
+                        status: "info".to_string(),
+                        focus_window: String::new(),
+                        file_path: None,
+                        ttl_secs: 3.5,
+                        thumb_w: 0,
+                        thumb_h: 0,
+                        thumb_pbgra: Vec::new(),
+                    });
+                }
+            }
+            HostCommand::SaveDisplayProfile(name) => {
+                let prof = capture_current_monitor_profile(&name, None);
+                let count = prof.displays.len();
+                self.display_suite
+                    .monitor_profiles
+                    .retain(|p| !p.name.eq_ignore_ascii_case(&name));
+                self.display_suite.monitor_profiles.push(prof);
+                let _ = self.display_suite.save();
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AudioToast,
+                    title: format!("Saved Monitor Profile \"{name}\""),
+                    subtitle: format!("Captured {count} displays (Hz, resolution & orientation)"),
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 3.5,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+            }
+            HostCommand::ApplyDisplayProfile(name) => {
+                let found = self
+                    .display_suite
+                    .monitor_profiles
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&name))
+                    .cloned();
+                if let Some(prof) = found {
+                    let ok = apply_display_entries(&prof.displays);
+                    if ok {
+                        self.display_suite.active_monitor_profile = prof.name.clone();
+                        if let Some(ref wp_name) = prof.linked_wallpaper_profile {
+                            if let Some(wp_prof) = self
+                                .display_suite
+                                .wallpaper_profiles
+                                .iter()
+                                .find(|w| w.name.eq_ignore_ascii_case(wp_name))
+                                .cloned()
+                            {
+                                self.display_suite.monitor_wallpapers = wp_prof.monitors;
+                                self.wallpaper_engine
+                                    .schedule_guard_restore(&self.display_suite);
+                            }
+                        }
+                        let _ = self.display_suite.save();
+                    }
+                    self.push_pill_alert(PillAlert {
+                        kind: PillAlertKind::AudioToast,
+                        title: if ok {
+                            format!("Monitor Profile → {}", prof.name)
+                        } else {
+                            format!("Monitor Profile \"{}\" failed", prof.name)
+                        },
+                        subtitle: format!("{} displays configured", prof.displays.len()),
+                        status: "info".to_string(),
+                        focus_window: String::new(),
+                        file_path: None,
+                        ttl_secs: 3.5,
+                        thumb_w: 0,
+                        thumb_h: 0,
+                        thumb_pbgra: Vec::new(),
+                    });
+                }
+            }
+            HostCommand::OpenClipboardSearch => {
+                self.open_launcher_ui(Some(0), Some(">clip "), None);
+            }
+            HostCommand::OpenSpeedtestSearch => {
+                self.live_tools.trigger_speedtest_refresh();
+                self.open_launcher_ui(Some(0), Some(">speed"), None);
+            }
+        }
+    }
+
+    fn push_v1_tools_to_launcher(&mut self) {
+        let query = match self.launcher.as_ref() {
+            Some(l) => l.current_query().to_string(),
+            None => return,
+        };
+        let mut live_card = self.live_tools.resolve(&query);
+        if live_card.is_none() {
+            if let Some((title, term, url)) = self.plugins.match_quicklink(&query) {
+                live_card = Some(BsInlineCard {
+                    badge: "EXT".to_string(),
+                    title: format!("{title}: {term}"),
+                    subtitle: format!("{url} · Enter to copy URL"),
+                    copy_value: url,
+                });
+            }
+        }
+        let clip_entries = if let Some(filter) = parse_clip_query(&query) {
+            self.clipboard_mgr
+                .search(filter, 12)
+                .into_iter()
+                .map(|e| {
+                    let q = self.clipboard_mgr.is_queued(e.id);
+                    (e, q)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let qlen = self.clipboard_mgr.queue_len();
+        if let Some(ref mut l) = self.launcher {
+            l.set_v1_tools_state(live_card, clip_entries, qlen);
+        }
+    }
+
+    fn handle_clip_ui_action(&mut self, act: ClipUiAction) {
+        match act {
+            ClipUiAction::Copy { id, transform_mode } => {
+                let _ = self
+                    .clipboard_mgr
+                    .copy_entry(id, Some(&self.master_core), transform_mode);
+            }
+            ClipUiAction::TogglePin(id) => {
+                self.clipboard_mgr.toggle_pin(id);
+            }
+            ClipUiAction::ToggleQueue(id) => {
+                self.clipboard_mgr.toggle_queue(id);
+            }
+            ClipUiAction::FlushQueue => {
+                let _ = self.clipboard_mgr.flush_paste_queue("\n");
+            }
+            ClipUiAction::ClearUnpinned => {
+                self.clipboard_mgr.clear_unpinned();
+            }
+        }
+    }
+
+    fn refresh_wallpaper_tint(&mut self) {
+        if let Some(col) = self.wallpaper.refresh(true) {
+            self.master_core.set_wallpaper_rgb(col.r, col.g, col.b);
+            for bar in &mut self.bars {
+                bar.core.set_wallpaper_rgb(col.r, col.g, col.b);
+            }
+        }
+    }
+
+    fn process_ctl_pipe_requests(&mut self) {
+        while let Some(call) = self.ctl_server.try_recv() {
+            let resp = self.execute_ctl_request(&call.req);
+            let _ = call.reply_tx.send(resp);
+        }
+    }
+
+    fn execute_ctl_request(&mut self, req: &CtlRequest) -> CtlResponse {
+        let arg0 = req.args.first().map(|s| s.as_str()).unwrap_or("");
+        match req.cmd.as_str() {
+            "status" => {
+                let mon_list: Vec<serde_json::Value> = self
+                    .monitors
+                    .iter()
+                    .map(|m| {
+                        serde_json::json!({
+                            "index": m.index,
+                            "name": m.name,
+                            "width": m.monitor_width_px(),
+                            "height": m.monitor_height_px(),
+                            "primary": m.is_primary,
+                        })
+                    })
+                    .collect();
+                let data = serde_json::json!({
+                    "version": APP_VERSION,
+                    "abi_version": BS_ABI_VERSION,
+                    "theme": match self.cfg_store.config.theme {
+                        ThemeMode::Dark => "dark",
+                        ThemeMode::Light => "light",
+                    },
+                    "accent": format!(
+                        "#{:02X}{:02X}{:02X}",
+                        self.cfg_store.config.accent_r,
+                        self.cfg_store.config.accent_g,
+                        self.cfg_store.config.accent_b
+                    ),
+                    "active_profile": self.profile_store.active_profile(),
+                    "monitors": mon_list,
+                    "bars_active": self.bars.len(),
+                    "replacing_taskbar": self.replacing_taskbar,
+                    "oled_dimmer_enabled": self.display_suite.monitor_fade.enabled,
+                    "magnetic_window_snap": self.display_suite.window_snap.enabled,
+                    "clipboard_entries": self.clipboard_mgr.entries().len(),
+                    "extensions_loaded": self.plugins.extension_count(),
+                    "plugins_loaded": self.plugins.plugin_count(),
+                    "pipe": self.ctl_server.pipe_name,
+                });
+                CtlResponse {
+                    ok: true,
+                    message: format!("BloodShard v{APP_VERSION} running"),
+                    data: Some(data),
+                }
+            }
+            "theme" => {
+                let mut cfg = self.cfg_store.config.clone();
+                cfg.theme = if arg0.eq_ignore_ascii_case("light") {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                };
+                self.apply_config_live(cfg, true);
+                CtlResponse {
+                    ok: true,
+                    message: format!("Theme switched to {arg0}"),
+                    data: None,
+                }
+            }
+            "accent" => {
+                let hex = arg0.trim().trim_start_matches('#');
+                if hex.len() == 6 {
+                    if let (Ok(r), Ok(g), Ok(b)) = (
+                        u8::from_str_radix(&hex[0..2], 16),
+                        u8::from_str_radix(&hex[2..4], 16),
+                        u8::from_str_radix(&hex[4..6], 16),
+                    ) {
+                        self.handle_host_command(HostCommand::ApplyAccent(r, g, b));
+                        return CtlResponse {
+                            ok: true,
+                            message: format!("Applied accent #{:02X}{:02X}{:02X}", r, g, b),
+                            data: None,
+                        };
+                    }
+                }
+                CtlResponse {
+                    ok: false,
+                    message: "Expected #RRGGBB hex color".to_string(),
+                    data: None,
+                }
+            }
+            "profile" => {
+                if arg0.is_empty() {
+                    return CtlResponse {
+                        ok: false,
+                        message: "Missing profile name".to_string(),
+                        data: None,
+                    };
+                }
+                self.handle_host_command(HostCommand::SwitchProfile(arg0.to_string()));
+                CtlResponse {
+                    ok: true,
+                    message: format!("Switched profile to {arg0}"),
+                    data: None,
+                }
+            }
+            "display-profile" => {
+                if arg0.is_empty() {
+                    return CtlResponse {
+                        ok: false,
+                        message: "Missing display profile name".to_string(),
+                        data: None,
+                    };
+                }
+                self.handle_host_command(HostCommand::ApplyDisplayProfile(arg0.to_string()));
+                CtlResponse {
+                    ok: true,
+                    message: format!("Applied display profile {arg0}"),
+                    data: None,
+                }
+            }
+            "wallpaper-apply" => {
+                self.handle_host_command(HostCommand::ApplyWallpapers {
+                    advance_slide: false,
+                });
+                CtlResponse {
+                    ok: true,
+                    message: self.wallpaper_engine.last_status.clone(),
+                    data: None,
+                }
+            }
+            "wallpaper-next" => {
+                self.handle_host_command(HostCommand::ApplyWallpapers {
+                    advance_slide: true,
+                });
+                CtlResponse {
+                    ok: true,
+                    message: self.wallpaper_engine.last_status.clone(),
+                    data: None,
+                }
+            }
+            "dim" => {
+                let explicit = match arg0.to_ascii_lowercase().as_str() {
+                    "on" | "1" | "true" => Some(true),
+                    "off" | "0" | "false" => Some(false),
+                    _ => None,
+                };
+                self.handle_host_command(HostCommand::ToggleMonitorDimmer(explicit));
+                CtlResponse {
+                    ok: true,
+                    message: format!(
+                        "OLED Monitor Dimmer: {}",
+                        if self.display_suite.monitor_fade.enabled {
+                            "ON"
+                        } else {
+                            "OFF"
+                        }
+                    ),
+                    data: None,
+                }
+            }
+            "audio" => {
+                if arg0.is_empty() {
+                    return CtlResponse {
+                        ok: false,
+                        message: "Missing audio device substring".to_string(),
+                        data: None,
+                    };
+                }
+                self.handle_host_command(HostCommand::SwitchAudioDevice(arg0.to_string()));
+                CtlResponse {
+                    ok: true,
+                    message: format!("Switched audio device matching \"{arg0}\""),
+                    data: None,
+                }
+            }
+            "mute" => {
+                self.handle_host_command(HostCommand::ToggleMicMute);
+                CtlResponse {
+                    ok: true,
+                    message: "Toggled microphone mute".to_string(),
+                    data: None,
+                }
+            }
+            "notify" => {
+                let title = if arg0.is_empty() { "BloodShard" } else { arg0 };
+                let sub = req.args.get(1).cloned().unwrap_or_default();
+                self.push_pill_alert(PillAlert {
+                    kind: PillAlertKind::AgentNotice,
+                    title: title.to_string(),
+                    subtitle: sub,
+                    status: "info".to_string(),
+                    focus_window: String::new(),
+                    file_path: None,
+                    ttl_secs: 6.0,
+                    thumb_w: 0,
+                    thumb_h: 0,
+                    thumb_pbgra: Vec::new(),
+                });
+                CtlResponse {
+                    ok: true,
+                    message: format!("Pushed pill notification: {title}"),
+                    data: None,
+                }
+            }
+            "search" => {
+                let q = if arg0.is_empty() {
+                    None
+                } else {
+                    Some(req.args.join(" "))
+                };
+                self.open_launcher_ui(Some(0), q.as_deref(), None);
+                CtlResponse {
+                    ok: true,
+                    message: "Opened Search Anything".to_string(),
+                    data: None,
+                }
+            }
+            other => CtlResponse {
+                ok: false,
+                message: format!("Unknown ctl command: {other}"),
+                data: None,
+            },
         }
     }
 
@@ -2732,11 +4027,24 @@ impl AppState {
             }
         }
 
-        let pending_cmd = if let Some(ref mut launcher) = self.launcher {
-            launcher.sync_and_render(&self.gfx, &self.master_core, &mut self.search_index)
+        self.push_v1_tools_to_launcher();
+        let (pending_cmd, pending_clip) = if let Some(ref mut launcher) = self.launcher {
+            let cmd = launcher.sync_and_render(&self.gfx, &self.master_core, &mut self.search_index);
+            let clip_act = launcher.drain_clip_action();
+            (cmd, clip_act)
         } else {
-            None
+            (None, None)
         };
+        if let Some(cact) = pending_clip {
+            self.handle_clip_ui_action(cact);
+            self.push_v1_tools_to_launcher();
+            if let Some(ref mut launcher) = self.launcher {
+                if launcher.is_open() {
+                    let _ =
+                        launcher.sync_and_render(&self.gfx, &self.master_core, &mut self.search_index);
+                }
+            }
+        }
         if let Some(cmd) = pending_cmd {
             self.handle_host_command(cmd);
         }
@@ -2816,6 +4124,137 @@ impl AppState {
                 StudioEvent::OpenStashFolder => {
                     open_stash_folder();
                 }
+                StudioEvent::DisplaySuiteChanged(new_suite) => {
+                    self.display_suite = new_suite;
+                    let _ = self.display_suite.save();
+                    self.monitor_fader.sync(
+                        &self.monitors,
+                        &self.display_suite.monitor_fade,
+                        &self.last_game_focus,
+                    );
+                    if let Some(ref mut studio) = self.studio {
+                        let live_modes = query_live_display_modes();
+                        studio.sync_v1_suite(
+                            &self.display_suite,
+                            &live_modes,
+                            self.plugins.extension_count(),
+                            self.plugins.plugin_count(),
+                        );
+                    }
+                }
+                StudioEvent::ApplyDisplayMode(entry) => {
+                    if apply_single_display_entry(&entry) {
+                        self.monitors = enumerate_monitors();
+                        self.rebuild_bars();
+                        self.wallpaper_engine
+                            .schedule_guard_restore(&self.display_suite);
+                    }
+                    if let Some(ref mut studio) = self.studio {
+                        let live_modes = query_live_display_modes();
+                        studio.sync_config(&self.cfg_store.config, &self.monitors);
+                        studio.sync_v1_suite(
+                            &self.display_suite,
+                            &live_modes,
+                            self.plugins.extension_count(),
+                            self.plugins.plugin_count(),
+                        );
+                    }
+                }
+                StudioEvent::SaveDisplayProfile => {
+                    let idx = self.display_suite.monitor_profiles.len() + 1;
+                    let name = format!("Display Setup {idx}");
+                    let prof = capture_current_monitor_profile(&name, None);
+                    self.display_suite.monitor_profiles.push(prof);
+                    let _ = self.display_suite.save();
+                    self.push_pill_alert(PillAlert {
+                        kind: PillAlertKind::AudioToast,
+                        title: format!("Saved Monitor Profile \"{name}\""),
+                        subtitle: "Apply anytime via Search (>disp apply) or bloodshard ctl"
+                            .to_string(),
+                        status: "info".to_string(),
+                        focus_window: String::new(),
+                        file_path: None,
+                        ttl_secs: 3.5,
+                        thumb_w: 0,
+                        thumb_h: 0,
+                        thumb_pbgra: Vec::new(),
+                    });
+                }
+                StudioEvent::PickWallpaperImage(mon_idx, slot_idx) => {
+                    let owner = self
+                        .studio
+                        .as_ref()
+                        .and_then(|s| s.hwnd())
+                        .unwrap_or(self.controller_hwnd);
+                    if let Some(chosen) = pick_image_file_dialog(owner) {
+                        let dev = self
+                            .monitors
+                            .iter()
+                            .find(|m| m.index == mon_idx)
+                            .map(|m| m.device_name.clone())
+                            .unwrap_or_default();
+                        let spec = self
+                            .display_suite
+                            .wallpaper_for_monitor_mut(mon_idx, &dev, "");
+                        let mut slot = spec.get_panel_slot(slot_idx);
+                        slot.source_kind = WallpaperSourceKind::SingleImage;
+                        slot.image_path = chosen.to_string_lossy().into_owned();
+                        spec.set_panel_slot(slot_idx, slot);
+                        self.display_suite.save();
+                        if let Some(ref mut studio) = self.studio {
+                            let live_modes = query_live_display_modes();
+                            studio.sync_v1_suite(
+                                &self.display_suite,
+                                &live_modes,
+                                self.plugins.extension_count(),
+                                self.plugins.plugin_count(),
+                            );
+                        }
+                    }
+                }
+                StudioEvent::PickWallpaperFolder(mon_idx, slot_idx) => {
+                    let owner = self
+                        .studio
+                        .as_ref()
+                        .and_then(|s| s.hwnd())
+                        .unwrap_or(self.controller_hwnd);
+                    if let Some(chosen) = pick_folder_dialog(owner, None) {
+                        let dev = self
+                            .monitors
+                            .iter()
+                            .find(|m| m.index == mon_idx)
+                            .map(|m| m.device_name.clone())
+                            .unwrap_or_default();
+                        let spec = self
+                            .display_suite
+                            .wallpaper_for_monitor_mut(mon_idx, &dev, "");
+                        let mut slot = spec.get_panel_slot(slot_idx);
+                        slot.source_kind = WallpaperSourceKind::FolderSlideshow;
+                        slot.folder_path = chosen.to_string_lossy().into_owned();
+                        spec.set_panel_slot(slot_idx, slot);
+                        self.display_suite.save();
+                        if let Some(ref mut studio) = self.studio {
+                            let live_modes = query_live_display_modes();
+                            studio.sync_v1_suite(
+                                &self.display_suite,
+                                &live_modes,
+                                self.plugins.extension_count(),
+                                self.plugins.plugin_count(),
+                            );
+                        }
+                    }
+                }
+                StudioEvent::ApplyWallpapersNow { advance_slide } => {
+                    self.handle_host_command(HostCommand::ApplyWallpapers { advance_slide });
+                }
+                StudioEvent::OpenExtensionsFolder => {
+                    let dir = PluginRegistry::extensions_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    open_path_in_shell(&dir);
+                }
+                StudioEvent::ClearClipboardHistory => {
+                    self.clipboard_mgr.clear_unpinned();
+                }
                 StudioEvent::Closed => {
                     if let Some(ref mut studio) = self.studio {
                         studio.close(&self.master_core);
@@ -2835,13 +4274,142 @@ impl AppState {
         self.sync_anim_timer();
     }
 
-    fn handle_home_button_action(&mut self, action: HomeHitAction) {
+    fn close_power_menu(&mut self) {
+        if self.power_menu_open || self.power_confirm.is_some() {
+            let (k, c) = self.cfg_store.config.effective_spring_params();
+            self.power_menu_open = false;
+            self.power_confirm = None;
+            self.power_menu_spring.set_params(k, c);
+            self.power_menu_spring.target = 0.0;
+            self.last_tick = Instant::now();
+            self.render_all_bars();
+            self.sync_anim_timer();
+        }
+    }
+
+    fn toggle_power_menu(&mut self) {
+        self.blur_pill_input();
+        let (k, c) = self.cfg_store.config.effective_spring_params();
+        self.power_menu_spring.set_params(k, c);
+        self.power_menu_open = !self.power_menu_open;
+        self.power_confirm = None;
+        if self.power_menu_open {
+            self.power_menu_spring.target = 1.0;
+            self.power_menu_spring.impulse(2.0);
+            self.power_menu_spring.step(1.0 / 120.0);
+        } else {
+            self.power_menu_spring.target = 0.0;
+        }
+        self.last_tick = Instant::now();
+        self.render_all_bars();
+        self.sync_anim_timer();
+    }
+
+    fn handle_home_button_action(&mut self, bar_idx: usize, action: HomeHitAction) {
         match action {
+            HomeHitAction::TogglePowerMenu => {
+                self.toggle_power_menu();
+            }
+            HomeHitAction::PowerAction(pact) => match pact {
+                PowerMenuAction::Lock => {
+                    self.close_all_bar_popovers();
+                    self.quick_settings.lock_workstation();
+                }
+                PowerMenuAction::Sleep => {
+                    self.close_all_bar_popovers();
+                    self.quick_settings.sleep_pc();
+                }
+                PowerMenuAction::SignOut => {
+                    self.close_all_bar_popovers();
+                    self.quick_settings.sign_out();
+                }
+                PowerMenuAction::Restart => {
+                    if self.power_confirm == Some(PowerMenuAction::Restart) {
+                        self.close_all_bar_popovers();
+                        self.quick_settings.restart_pc();
+                    } else {
+                        self.power_confirm = Some(PowerMenuAction::Restart);
+                        self.render_all_bars();
+                    }
+                }
+                PowerMenuAction::ShutDown => {
+                    if self.power_confirm == Some(PowerMenuAction::ShutDown) {
+                        self.close_all_bar_popovers();
+                        self.quick_settings.shutdown_pc();
+                    } else {
+                        self.power_confirm = Some(PowerMenuAction::ShutDown);
+                        self.render_all_bars();
+                    }
+                }
+                PowerMenuAction::QuitBloodShard => unsafe {
+                    let _ = DestroyWindow(self.controller_hwnd);
+                },
+            },
             HomeHitAction::SelectTab(tab) => {
+                self.blur_pill_input();
                 self.home_tab = tab;
                 if tab == HomePanelTab::Stash {
                     self.stash_items = list_recent_stash(8);
                 }
+                self.render_all_bars();
+            }
+            HomeHitAction::ToggleTodo(id) => {
+                self.calendar_hub.toggle_todo(id);
+                self.render_all_bars();
+            }
+            HomeHitAction::DeleteTodo(id) => {
+                self.calendar_hub.delete_todo(id);
+                self.render_all_bars();
+            }
+            HomeHitAction::FocusTodoInput => {
+                self.set_pill_input_focus(bar_idx, PillInputFocus::TodoQuickAdd);
+            }
+            HomeHitAction::SubmitTodoInput => {
+                let text = self.pill_input_text.trim().to_string();
+                if !text.is_empty() {
+                    self.calendar_hub.add_todo(&text);
+                    self.pill_input_text.clear();
+                } else {
+                    self.set_pill_input_focus(bar_idx, PillInputFocus::TodoQuickAdd);
+                    return;
+                }
+                self.render_all_bars();
+            }
+            HomeHitAction::CalWeekStep(delta) => {
+                self.cal_week_offset = (self.cal_week_offset + delta).clamp(-52, 52);
+                self.cal_selected_date = self.cal_selected_date.add_days((delta as i64) * 7);
+                self.render_all_bars();
+            }
+            HomeHitAction::CalJumpToday => {
+                self.cal_week_offset = 0;
+                self.cal_selected_date = current_local_date();
+                self.render_all_bars();
+            }
+            HomeHitAction::CalSelectDate(date) => {
+                self.cal_selected_date = date;
+                self.render_all_bars();
+            }
+            HomeHitAction::CalSyncNow => {
+                self.calendar_hub.trigger_ics_refresh_now();
+                self.render_all_bars();
+            }
+            HomeHitAction::CalDeleteLocalEvent(id) => {
+                if self.calendar_hub.delete_local_event(id) {
+                    self.render_all_bars();
+                }
+            }
+            HomeHitAction::FocusCalendarInput => {
+                self.set_pill_input_focus(bar_idx, PillInputFocus::CalendarQuickAdd);
+            }
+            HomeHitAction::SubmitCalendarInput => {
+                let text = self.pill_input_text.trim().to_string();
+                self.calendar_hub.quick_add_event(
+                    self.cal_selected_date,
+                    &text,
+                    self.cfg_store.config.calendar_provider,
+                );
+                self.pill_input_text.clear();
+                self.blur_pill_input();
                 self.render_all_bars();
             }
             HomeHitAction::CopyStashItem(path) => {
@@ -2857,6 +4425,17 @@ impl AppState {
             }
             HomeHitAction::OpenStashFolder => {
                 open_stash_folder();
+            }
+            HomeHitAction::OpenClipboardSearch => {
+                for bar in &mut self.bars {
+                    if bar.core.get_pill().is_open != 0 {
+                        bar.core.toggle_pill();
+                    }
+                }
+                self.open_launcher_ui(Some(0), Some(">clip "), None);
+            }
+            HomeHitAction::ToggleOledDimmer => {
+                self.handle_host_command(HostCommand::ToggleMonitorDimmer(None));
             }
             HomeHitAction::MediaPrev => self.media.previous(),
             HomeHitAction::MediaPlayPause => self.media.toggle_play_pause(),
@@ -3129,9 +4708,19 @@ impl AppState {
         self.close_preview_popup();
         // Close any open bar popovers (Sound Suite / Tray / Perf / AI) so the context menu is never obstructed!
         self.perf_popover_open = false;
+        self.perf_pop_spring.snap(0.0);
         self.ai_popover_open = false;
+        self.ai_pop_spring.snap(0.0);
         self.tray_popover_bar_idx = None;
+        self.tray_pop_spring.snap(0.0);
         self.tray_customize_mode = false;
+        self.controls_popover_bar_idx = None;
+        self.controls_pop_spring.snap(0.0);
+        self.controls_audio_list_open = false;
+        self.blur_pill_input();
+        self.power_menu_open = false;
+        self.power_confirm = None;
+        self.power_menu_spring.snap(0.0);
         for bar in &mut self.bars {
             if bar.core.get_pill().is_open != 0 {
                 bar.core.toggle_pill();
@@ -3305,6 +4894,8 @@ impl AppState {
                 items,
             );
         }
+        self.last_tick = Instant::now();
+        self.sync_anim_timer();
     }
 
     fn handle_drop_files(&mut self, hdrop: HDROP) {
@@ -3357,6 +4948,11 @@ impl AppState {
             return;
         }
 
+        if id == HOTKEY_CLIP_ID && self.cfg_store.config.clipboard_win_v_hotkey {
+            self.open_launcher_ui(None, Some(">clip "), None);
+            return;
+        }
+
         if id == HOTKEY_SEARCH_ID {
             let own = self.own_hwnds();
             let gs = detect_game_focus(&own);
@@ -3379,32 +4975,91 @@ impl AppState {
     }
 
     fn on_anim_tick(&mut self) {
+        if self.cfg_store.cli.launcher_morph_frames.is_some() {
+            return;
+        }
+        let interactive = self.has_interactive_animation();
         let now = Instant::now();
+
         let dt = now
             .duration_since(self.last_tick)
             .as_secs_f32()
             .clamp(0.001, 0.05);
         self.last_tick = now;
 
-        if self.cfg_store.config.audio_reactive_pill {
+        if self.cfg_store.config.audio_reactive_pill
+            && (!interactive || now.duration_since(self.last_audio_eq_tick) >= Duration::from_millis(28))
+        {
+            self.last_audio_eq_tick = now;
             self.sync_audio_to_cores();
         }
 
-        if self.cfg_store.cli.launcher_morph_frames.is_some() {
-            return;
-        }
+        let master_was_anim = self.master_core.is_animating();
         self.master_core.tick(dt);
+
+        let (sp_k, sp_c) = self.cfg_store.config.effective_spring_params();
+        let mut popovers_dirty = false;
+        for sp in [
+            &mut self.perf_pop_spring,
+            &mut self.tray_pop_spring,
+            &mut self.ai_pop_spring,
+            &mut self.controls_pop_spring,
+            &mut self.power_menu_spring,
+        ] {
+            if !sp.is_settled() {
+                sp.set_params(sp_k, sp_c);
+                sp.step(dt);
+                popovers_dirty = true;
+            }
+        }
+
+        let audio_reactive_active = self.cfg_store.config.audio_reactive_pill
+            && self.audio.snapshot().peak > 0.015;
+
+        let mut bar_dirty = vec![false; self.bars.len()];
         for idx in 0..self.bars.len() {
+            let was_anim = self.bars[idx].core.is_animating();
             self.bars[idx].core.tick(dt);
             self.drain_actions_for_bar(idx);
+            let pill_shown = self
+                .cfg_store
+                .config
+                .effective_shards_for_monitor(self.bars[idx].monitor.index)
+                .pill;
+            if was_anim
+                || self.bars[idx].core.is_animating()
+                || popovers_dirty
+                || (audio_reactive_active && pill_shown)
+            {
+                bar_dirty[idx] = true;
+            }
         }
 
         if self.active_alert.is_some() && self.master_core.pill_get_event_state().active == 0 {
             self.active_alert = None;
             self.alert_copied_until = None;
+            for d in &mut bar_dirty {
+                *d = true;
+            }
         }
 
-        self.render_all_bars();
+        for (idx, dirty) in bar_dirty.into_iter().enumerate() {
+            if dirty {
+                self.render_bar_index(idx);
+            }
+        }
+
+        // Smooth GPU spring reveal for Skinned Frosted-Glass Context Menu & Window Preview Strip
+        if let Some(ref mut menu) = self.context_menu {
+            if menu.is_animating() {
+                menu.tick_and_render(dt, &self.gfx, &self.master_core, &self.cfg_store.config);
+            }
+        }
+        if let Some(ref mut prev) = self.preview_popup {
+            if prev.is_animating() {
+                prev.tick_and_render(dt, &self.gfx, &self.master_core, &self.cfg_store.config);
+            }
+        }
 
         // Keep rendering Launcher during BOTH open AND smooth close morph animations!
         let mut launcher_just_closed = false;
@@ -3432,7 +5087,11 @@ impl AppState {
             self.handle_host_command(cmd);
         }
         if let Some(ref mut studio) = self.studio {
-            if studio.is_open() {
+            let preview_anim = studio.is_preview_animating();
+            if preview_anim {
+                studio.step_preview_spring(dt);
+            }
+            if studio.is_open() && (master_was_anim || self.master_core.is_animating() || preview_anim) {
                 let _ = studio.render(&self.gfx, &self.master_core);
             }
         }
@@ -3500,6 +5159,21 @@ impl AppState {
     }
 
     fn on_slow_tick(&mut self) {
+        // NEVER inject a 1Hz EnumWindows / NVML / Toolhelp32 hitch mid-animation!
+        // Defers cleanly by ~200-400ms until the active spring settles at 180Hz.
+        if self.has_interactive_animation() {
+            return;
+        }
+
+        // Deferred GPU memory trim after 15s sustained idle (keeps D2D glyph/shader caches hot
+        // during active desktop interactions while keeping resting RAM lean!).
+        if let Some(idle_at) = self.idle_since {
+            if idle_at.elapsed() >= Duration::from_secs(15) {
+                self.gfx.trim_memory();
+                self.idle_since = None;
+            }
+        }
+
         self.poll_bg_index_result();
         if let Some(dirty_at) = self.config_dirty_since {
             if dirty_at.elapsed().as_millis() >= 250 {
@@ -3568,9 +5242,13 @@ impl AppState {
                 .set_screen_metrics(&make_metrics(&bar.monitor, bar_hidden));
             bar.core
                 .set_game_state(gs.is_game_focused && !peek_override, bar_hidden);
-            // ONLY re-assert HWND_TOPMOST on visibility transitions — NEVER every 1s while visible,
-            // otherwise bar.hwnd yanks itself above native Steam/Discord menus & BloodShard context menus!
-            if bar_changed && !bar_hidden && !any_overlay {
+            // Re-assert HWND_TOPMOST on visibility transitions OR if a normal desktop window
+            // (e.g. Firefox snapped/maximized at Display 2's top edge) slipped above bar.hwnd,
+            // while NEVER yanking bar.hwnd above native Steam/Discord popup context menus!
+            if !bar_hidden
+                && !any_overlay
+                && (bar_changed || is_normal_app_above_bar(bar.hwnd, &own))
+            {
                 unsafe {
                     let _ = SetWindowPos(
                         bar.hwnd,
@@ -3635,11 +5313,17 @@ impl AppState {
         );
 
         let any_pill_open = self.bars.iter().any(|b| b.core.get_pill().is_open != 0);
-        if any_pill_open && self.last_audio_refresh.elapsed().as_secs_f32() >= 1.5 {
+        let controls_open = self.controls_popover_bar_idx.is_some();
+        if (any_pill_open || controls_open) && self.last_audio_refresh.elapsed().as_secs_f32() >= 1.5
+        {
             self.audio.refresh_full();
+            if controls_open {
+                self.quick_settings.refresh(false);
+            }
             self.last_audio_refresh = Instant::now();
         }
         self.sync_audio_to_cores();
+        let _ = self.calendar_hub.poll_background(hiding_for_game);
 
         let media_snap = self.media.snapshot();
         let mic_muted = self.audio.snapshot().mic_muted;
@@ -3691,6 +5375,26 @@ impl AppState {
             return;
         }
 
+        if self.plugins.poll_hot_reload() {
+            self.search_index
+                .merge_extension_items(self.plugins.to_search_items());
+            self.search_index.sync_to_core(&self.master_core);
+        }
+
+        // BloodShard v1.0: Per-Monitor Wallpaper Anti-Reset Guard / Slideshow + OLED Monitor Dimmer
+        if self.wallpaper_engine.poll_tick(
+            &self.master_core,
+            &self.monitors,
+            &mut self.display_suite,
+        ) {
+            self.refresh_wallpaper_tint();
+        }
+        self.monitor_fader.sync(
+            &self.monitors,
+            &self.display_suite.monitor_fade,
+            &self.last_game_focus,
+        );
+
         self.master_core.tick(0.016);
         for idx in 0..self.bars.len() {
             self.bars[idx].core.tick(0.016);
@@ -3711,7 +5415,8 @@ impl AppState {
                 bar.core.set_wallpaper_rgb(col.r, col.g, col.b);
             }
         }
-        let reduced = query_os_reduced_motion();
+        let os_reduced = query_os_reduced_motion();
+        let reduced = self.cfg_store.config.effective_reduced_motion(os_reduced);
         let bs_cfg = self.cfg_store.config.to_bs_config_v3(reduced);
         self.master_core.set_config_v3(&bs_cfg);
         let tray_w = self.tray_mgr.desired_pill_width_dip();
@@ -3735,11 +5440,119 @@ impl AppState {
         );
         self.render_all_bars();
         if let Some(ref mut studio) = self.studio {
+            studio.set_os_reduced_motion(os_reduced);
             if studio.is_open() {
                 let _ = studio.render(&self.gfx, &self.master_core);
             }
         }
         self.sync_anim_timer();
+    }
+
+    fn ensure_bars_above_normal_apps(&self) {
+        let any_overlay = self
+            .context_menu
+            .as_ref()
+            .map(|m| m.is_open())
+            .unwrap_or(false)
+            || self
+                .preview_popup
+                .as_ref()
+                .map(|p| p.is_open())
+                .unwrap_or(false)
+            || self.launcher.as_ref().map(|l| l.is_open()).unwrap_or(false)
+            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false);
+        if any_overlay {
+            return;
+        }
+        let own = self.own_hwnds();
+        for bar in &self.bars {
+            if !bar.is_hidden && is_normal_app_above_bar(bar.hwnd, &own) {
+                unsafe {
+                    let _ = SetWindowPos(
+                        bar.hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Returns `true` if `bar_hwnd` lost `WS_EX_TOPMOST` OR if any visible normal desktop app window
+/// (such as Firefox snapped/maximized/fullscreen at Display 2's top edge) overlaps `bar_hwnd`
+/// from a higher Z-order slot — while explicitly ignoring popup/context menus (`#32768`, tooltips,
+/// Steam/Discord captionless tray menus) so native menus ALWAYS remain unobstructed!
+fn is_normal_app_above_bar(bar_hwnd: HWND, own_hwnds: &[HWND]) -> bool {
+    unsafe {
+        if bar_hwnd.0.is_null() || !IsWindowVisible(bar_hwnd).as_bool() {
+            return false;
+        }
+        let bar_ex = GetWindowLongW(bar_hwnd, GWL_EXSTYLE) as u32;
+        if (bar_ex & WS_EX_TOPMOST.0) == 0 {
+            return true;
+        }
+        let mut bar_rc = RECT::default();
+        if GetWindowRect(bar_hwnd, &mut bar_rc).is_err() {
+            return false;
+        }
+
+        let mut cur = GetWindow(bar_hwnd, GW_HWNDPREV).ok();
+        let mut steps = 0usize;
+        while let Some(h) = cur {
+            if h.0.is_null() || steps >= 64 {
+                break;
+            }
+            steps += 1;
+            if !own_hwnds.iter().any(|o| !o.0.is_null() && o.0 == h.0)
+                && IsWindowVisible(h).as_bool()
+            {
+                let mut r = RECT::default();
+                if GetWindowRect(h, &mut r).is_ok() {
+                    let w = r.right - r.left;
+                    let ht = r.bottom - r.top;
+                    let overlaps = w > 120
+                        && ht > 80
+                        && r.left < bar_rc.right
+                        && r.right > bar_rc.left
+                        && r.top < bar_rc.bottom
+                        && r.bottom > bar_rc.top;
+                    if overlaps {
+                        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+                        let is_popup_menu = (style & WS_POPUP.0) != 0
+                            && (style & WS_CAPTION.0) == 0
+                            && (style & WS_THICKFRAME.0) == 0
+                            && (w < 600 || ht < 500);
+                        if !is_popup_menu {
+                            let mut cls_buf = [0u16; 96];
+                            let n = GetClassNameW(h, &mut cls_buf) as usize;
+                            let cls = String::from_utf16_lossy(&cls_buf[..n]);
+                            let is_transient_menu = matches!(
+                                cls.as_str(),
+                                "#32768"
+                                    | "tooltips_class32"
+                                    | "MozillaDropShadowWindowClass"
+                                    | "Xaml_WindowedPopupClass"
+                                    | "Shell_TrayWnd"
+                                    | "Shell_SecondaryTrayWnd"
+                                    | "NotifyIconOverflowWindow"
+                                    | "TopLevelWindowForOverflowXamlIsland"
+                                    | "TaskListThumbnailWnd"
+                            );
+                            if !is_transient_menu {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(h, GW_HWNDPREV).ok();
+        }
+        false
     }
 }
 
@@ -3786,6 +5599,7 @@ unsafe extern "system" fn controller_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            let _ = WTSUnRegisterSessionNotification(hwnd);
             if let Some(ref mut guard) = state.taskbar_guard {
                 guard.restore();
             }
@@ -3827,12 +5641,103 @@ unsafe extern "system" fn controller_wnd_proc(
             state.on_win_key_search();
             LRESULT(0)
         }
+        WM_APP_WIN_SNAP => {
+            let target = HWND(wparam.0 as *mut c_void);
+            state.window_mgr.on_window_move_end(
+                target,
+                &state.master_core,
+                &state.monitors,
+                &state.cfg_store.config,
+                &state.display_suite,
+            );
+            state.ensure_bars_above_normal_apps();
+            LRESULT(0)
+        }
+        WM_APP_WIN_SHOW => {
+            let target = HWND(wparam.0 as *mut c_void);
+            state.window_mgr.on_window_show(
+                target,
+                &state.master_core,
+                &state.monitors,
+                &state.cfg_store.config,
+                &state.display_suite,
+            );
+            state.ensure_bars_above_normal_apps();
+            LRESULT(0)
+        }
+        WM_APP_WIN_FG => {
+            state.ensure_bars_above_normal_apps();
+            LRESULT(0)
+        }
+        WM_APP_VSYNC_TICK => {
+            state.vsync_pacer.clear_pending();
+            state.on_anim_tick();
+            LRESULT(0)
+        }
+        WM_APP_LIVE_TOOL => {
+            if state.live_tools.poll_results() {
+                state.push_v1_tools_to_launcher();
+                if let Some(ref mut launcher) = state.launcher {
+                    if launcher.is_open() {
+                        let _ = launcher.sync_and_render(
+                            &state.gfx,
+                            &state.master_core,
+                            &mut state.search_index,
+                        );
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_APP_CTL_CMD => {
+            state.process_ctl_pipe_requests();
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            if state.clipboard_mgr.on_clipboard_update(&state.master_core) {
+                state.push_v1_tools_to_launcher();
+                if let Some(ref mut launcher) = state.launcher {
+                    if launcher.is_open() && parse_clip_query(launcher.current_query()).is_some() {
+                        let _ = launcher.sync_and_render(
+                            &state.gfx,
+                            &state.master_core,
+                            &mut state.search_index,
+                        );
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            if wparam.0 == WTS_SESSION_UNLOCK {
+                state
+                    .wallpaper_engine
+                    .schedule_guard_restore(&state.display_suite);
+            }
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            if wparam.0 == PBT_APMRESUMEAUTOMATIC || wparam.0 == PBT_APMRESUMESUSPEND {
+                state
+                    .wallpaper_engine
+                    .schedule_guard_restore(&state.display_suite);
+            }
+            LRESULT(1)
+        }
         WM_SETTINGCHANGE => {
             state.on_setting_change();
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
             state.rebuild_bars();
+            state
+                .wallpaper_engine
+                .schedule_guard_restore(&state.display_suite);
+            state.monitor_fader.sync(
+                &state.monitors,
+                &state.display_suite.monitor_fade,
+                &state.last_game_focus,
+            );
             if let Some(ref mut studio) = state.studio {
                 if studio.is_open() {
                     studio.sync_config(&state.cfg_store.config, &state.monitors);
@@ -3865,7 +5770,51 @@ unsafe extern "system" fn bar_wnd_proc(
             state.handle_drop_files(HDROP(wparam.0 as *mut c_void));
             LRESULT(0)
         }
+        WM_CHAR => {
+            if state.pill_input_focus != PillInputFocus::None {
+                let code = wparam.0 as u32;
+                if let Some(ch) = char::from_u32(code) {
+                    if !ch.is_control() && state.pill_input_text.chars().count() < 80 {
+                        state.pill_input_text.push(ch);
+                        state.render_all_bars();
+                    }
+                }
+                return LRESULT(0);
+            }
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
+            if state.pill_input_focus != PillInputFocus::None {
+                match wparam.0 as u16 {
+                    x if x == VK_RETURN.0 => {
+                        match state.pill_input_focus {
+                            PillInputFocus::TodoQuickAdd => {
+                                state.handle_home_button_action(
+                                    bar_idx,
+                                    HomeHitAction::SubmitTodoInput,
+                                );
+                            }
+                            PillInputFocus::CalendarQuickAdd => {
+                                state.handle_home_button_action(
+                                    bar_idx,
+                                    HomeHitAction::SubmitCalendarInput,
+                                );
+                            }
+                            PillInputFocus::None => {}
+                        }
+                    }
+                    x if x == VK_BACK.0 => {
+                        state.pill_input_text.pop();
+                        state.render_all_bars();
+                    }
+                    x if x == VK_ESCAPE.0 => {
+                        state.blur_pill_input();
+                        state.render_all_bars();
+                    }
+                    _ => {}
+                }
+                return LRESULT(0);
+            }
             if state.edit_mode_active {
                 let shift = (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
                 let step = if shift { 10.0 } else { 1.0 };
@@ -3911,12 +5860,14 @@ unsafe extern "system" fn bar_wnd_proc(
                 || hm.tray_popover_rect.map(|r| rect_contains(r, x, y)).unwrap_or(false)
                 || hm.perf_popover_rect.map(|r| rect_contains(r, x, y)).unwrap_or(false)
                 || hm.ai_popover_rect.map(|r| rect_contains(r, x, y)).unwrap_or(false)
+                || hm.controls_popover_rect.map(|r| rect_contains(r, x, y)).unwrap_or(false)
                 || hm.alert_banner_rect.map(|r| rect_contains(r, x, y)).unwrap_or(false)
                 || hm.shard_rects.iter().any(|(_, r)| rect_contains(*r, x, y))
             {
                 return LRESULT(HTCLIENT as isize);
             }
-            let hit = state.bars[bar_idx].core.hit_test(x, y);
+            let core_x = x + hm.core_shift_x;
+            let hit = state.bars[bar_idx].core.hit_test(core_x, y);
             if hit >= 0 {
                 LRESULT(HTCLIENT as isize)
             } else {
@@ -3961,21 +5912,28 @@ unsafe extern "system" fn bar_wnd_proc(
                 }
             }
 
+            if let Some((sl_r, kind)) = state.bars[bar_idx].dragging_controls_slider {
+                state.apply_controls_slider_drag(sl_r, kind, x);
+                return LRESULT(0);
+            }
+
             if let Some((sl_r, pid_opt)) = state.bars[bar_idx].dragging_slider {
                 state.apply_slider_drag(sl_r, pid_opt, x);
                 return LRESULT(0);
             }
 
+            let core_x = x + state.bars[bar_idx].hit_map.core_shift_x;
+
             if state.edit_mode_active {
                 let alt_down = (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
                 if state.bars[bar_idx].core.edit_get_state().dragging != 0 {
-                    state.bars[bar_idx].core.edit_drag_to(x, y, alt_down);
+                    state.bars[bar_idx].core.edit_drag_to(core_x, y, alt_down);
                 }
                 state.render_bar_index(bar_idx);
                 return LRESULT(0);
             }
 
-            state.bars[bar_idx].core.on_pointer_move(x, y);
+            state.bars[bar_idx].core.on_pointer_move(core_x, y);
             state.bars[bar_idx].core.tick(0.004);
             state.render_bar_index(bar_idx);
 
@@ -4024,6 +5982,7 @@ unsafe extern "system" fn bar_wnd_proc(
             state.bars[bar_idx].tracking_mouse = false;
             state.bars[bar_idx].hover_dip = None;
             state.bars[bar_idx].dragging_slider = None;
+            state.bars[bar_idx].dragging_controls_slider = None;
             state.bars[bar_idx].pending_snip_drag = None;
             state.bars[bar_idx].pending_stash_drag = None;
             if state.hover_dock_target.map(|(b, _, _)| b == bar_idx).unwrap_or(false) {
@@ -4040,6 +5999,8 @@ unsafe extern "system" fn bar_wnd_proc(
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
             let dpi = state.bars[bar_idx].monitor.dpi;
             let (x, y) = lparam_to_dip(lparam, dpi);
+
+            let core_x = x + state.bars[bar_idx].hit_map.core_shift_x;
 
             if msg == WM_LBUTTONDOWN && state.edit_mode_active {
                 let edit_btn = state.bars[bar_idx]
@@ -4067,10 +6028,10 @@ unsafe extern "system" fn bar_wnd_proc(
                     return LRESULT(0);
                 }
 
-                let hit = state.bars[bar_idx].core.hit_test(x, y);
+                let hit = state.bars[bar_idx].core.hit_test(core_x, y);
                 if hit >= 0 && hit != BS_SHARD_HOME_PANEL as i32 {
                     state.bars[bar_idx].core.edit_select_shard(hit);
-                    state.bars[bar_idx].core.edit_begin_drag(hit as u32, x, y);
+                    state.bars[bar_idx].core.edit_begin_drag(hit as u32, core_x, y);
                 } else {
                     state.bars[bar_idx].core.edit_select_shard(-1);
                 }
@@ -4079,6 +6040,38 @@ unsafe extern "system" fn bar_wnd_proc(
             }
 
             if msg == WM_LBUTTONDOWN {
+                // -2. Controls Quick Settings Flyout sliders & buttons
+                let ctl_sl = state.bars[bar_idx]
+                    .hit_map
+                    .controls_sliders
+                    .iter()
+                    .find(|s| rect_contains(s.rect, x, y))
+                    .cloned();
+                if let Some(sl) = ctl_sl {
+                    state.bars[bar_idx].dragging_controls_slider = Some((sl.rect, sl.kind));
+                    state.apply_controls_slider_drag(sl.rect, sl.kind, x);
+                    return LRESULT(0);
+                }
+
+                let ctl_btn = state.bars[bar_idx]
+                    .hit_map
+                    .controls_buttons
+                    .iter()
+                    .find(|(r, _)| rect_contains(*r, x, y))
+                    .map(|(_, a)| a.clone());
+                if let Some(act) = ctl_btn {
+                    state.handle_controls_action(act);
+                    return LRESULT(0);
+                }
+                if state.bars[bar_idx]
+                    .hit_map
+                    .controls_popover_rect
+                    .map(|r| rect_contains(r, x, y))
+                    .unwrap_or(false)
+                {
+                    return LRESULT(0);
+                }
+
                 // -1. System Tray Overflow Popover buttons & inline/overflow tray icons
                 let tray_btn = state.bars[bar_idx]
                     .hit_map
@@ -4123,7 +6116,10 @@ unsafe extern "system" fn bar_wnd_proc(
                             state.tray_popover_bar_idx = None;
                             state.tray_customize_mode = false;
                             state.tray_customize_scroll = 0;
+                            state.tray_pop_spring.target = 0.0;
+                            state.last_tick = Instant::now();
                             state.render_all_bars();
+                            state.sync_anim_timer();
                         }
                     }
                     return LRESULT(0);
@@ -4141,7 +6137,10 @@ unsafe extern "system" fn bar_wnd_proc(
                     if was_overflow {
                         state.tray_popover_bar_idx = None;
                         state.tray_customize_mode = false;
+                        state.tray_pop_spring.target = 0.0;
+                        state.last_tick = Instant::now();
                         state.render_all_bars();
+                        state.sync_anim_timer();
                     }
                     return LRESULT(0);
                 }
@@ -4186,12 +6185,16 @@ unsafe extern "system" fn bar_wnd_proc(
                         }
                         PerfHitAction::OpenTopInSearch => {
                             state.perf_popover_open = false;
+                            state.perf_pop_spring.snap(0.0);
                             state.render_all_bars();
                             state.open_launcher_ui(Some(bar_idx), Some(">top"), None);
                         }
                         PerfHitAction::Close => {
                             state.perf_popover_open = false;
+                            state.perf_pop_spring.target = 0.0;
+                            state.last_tick = Instant::now();
                             state.render_all_bars();
+                            state.sync_anim_timer();
                         }
                     }
                     return LRESULT(0);
@@ -4225,15 +6228,52 @@ unsafe extern "system" fn bar_wnd_proc(
                         }
                         AiPopoverAction::ConfigureInStudio => {
                             state.ai_popover_open = false;
+                            state.ai_pop_spring.snap(0.0);
                             state.render_all_bars();
                             state.open_studio_ui(Some(BS_STUDIO_TAB_SHARDS));
                         }
                         AiPopoverAction::Close => {
                             state.ai_popover_open = false;
+                            state.ai_pop_spring.target = 0.0;
+                            state.last_tick = Instant::now();
                             state.render_all_bars();
+                            state.sync_anim_timer();
                         }
                     }
                     return LRESULT(0);
+                }
+
+                // 2.0 Animated Power Menu Popover (always captures clicks above underlying Hub rows!)
+                if state.power_menu_open {
+                    let pwr_act = state.bars[bar_idx]
+                        .hit_map
+                        .power_menu_buttons
+                        .iter()
+                        .find(|(r, _)| rect_contains(*r, x, y))
+                        .map(|(_, a)| a.clone());
+                    if let Some(act) = pwr_act {
+                        state.handle_home_button_action(bar_idx, act);
+                        return LRESULT(0);
+                    }
+                    if state.bars[bar_idx]
+                        .hit_map
+                        .power_menu_rect
+                        .map(|r| rect_contains(r, x, y))
+                        .unwrap_or(false)
+                    {
+                        return LRESULT(0);
+                    }
+                    // Clicked outside the Power Menu — if it wasn't the Power button itself, fold it closed!
+                    let on_pwr_trigger = state.bars[bar_idx]
+                        .hit_map
+                        .home_buttons
+                        .iter()
+                        .any(|(r, a)| {
+                            matches!(a, HomeHitAction::TogglePowerMenu) && rect_contains(*r, x, y)
+                        });
+                    if !on_pwr_trigger {
+                        state.close_power_menu();
+                    }
                 }
 
                 // 2a. Stash row drag-vs-click (drag >= 5px -> OLE DoDragDrop, click -> copy!)
@@ -4268,14 +6308,19 @@ unsafe extern "system" fn bar_wnd_proc(
                     .find(|(r, _)| rect_contains(*r, x, y))
                     .map(|(_, a)| a.clone());
                 if let Some(act) = home_act {
-                    state.handle_home_button_action(act);
+                    state.handle_home_button_action(bar_idx, act);
                     return LRESULT(0);
+                }
+
+                if state.pill_input_focus != PillInputFocus::None {
+                    state.blur_pill_input();
+                    state.render_all_bars();
                 }
 
                 // 3. Compact Pill Mic-Mute badge click
                 if let Some(mr) = state.bars[bar_idx].hit_map.pill_mic_rect {
                     if rect_contains(mr, x, y) {
-                        state.handle_home_button_action(HomeHitAction::ToggleMicMute);
+                        state.handle_home_button_action(bar_idx, HomeHitAction::ToggleMicMute);
                         return LRESULT(0);
                     }
                 }
@@ -4344,7 +6389,7 @@ unsafe extern "system" fn bar_wnd_proc(
                     .iter()
                     .find(|(_, r)| rect_contains(*r, x, y))
                     .map(|(sid, _)| *sid as i32)
-                    .unwrap_or_else(|| state.bars[bar_idx].core.hit_test(x, y));
+                    .unwrap_or_else(|| state.bars[bar_idx].core.hit_test(core_x, y));
 
                 if state.bars[bar_idx].bar_pos.is_vertical() {
                     if let Some(app) = state.find_dock_app_at(bar_idx, x, y) {
@@ -4359,6 +6404,8 @@ unsafe extern "system" fn bar_wnd_proc(
                         state.perf_popover_open = false;
                         state.ai_popover_open = false;
                         state.tray_popover_bar_idx = None;
+                        state.controls_popover_bar_idx = None;
+                        state.controls_audio_list_open = false;
                         state.bars[bar_idx].core.toggle_pill();
                         if state.bars[bar_idx].core.get_pill().is_open != 0 {
                             state.audio.refresh_full();
@@ -4381,6 +6428,10 @@ unsafe extern "system" fn bar_wnd_proc(
                     state.toggle_perf_popover(tab);
                     return LRESULT(0);
                 }
+                if hit == BS_SHARD_CONTROLS as i32 {
+                    state.toggle_controls_popover(bar_idx);
+                    return LRESULT(0);
+                }
                 if hit == BS_SHARD_TRAY as i32 {
                     state.toggle_tray_popover(bar_idx);
                     return LRESULT(0);
@@ -4393,6 +6444,8 @@ unsafe extern "system" fn bar_wnd_proc(
                     state.perf_popover_open = false;
                     state.ai_popover_open = false;
                     state.tray_popover_bar_idx = None;
+                    state.controls_popover_bar_idx = None;
+                    state.controls_audio_list_open = false;
                 }
             }
 
@@ -4419,7 +6472,7 @@ unsafe extern "system" fn bar_wnd_proc(
                 WM_MBUTTONDOWN => BS_BUTTON_MIDDLE,
                 _ => BS_BUTTON_LEFT,
             };
-            state.bars[bar_idx].core.on_pointer_down(x, y, btn);
+            state.bars[bar_idx].core.on_pointer_down(core_x, y, btn);
             state.bars[bar_idx].core.tick(0.004);
             state.drain_actions_for_bar(bar_idx);
             state.render_bar_index(bar_idx);
@@ -4429,6 +6482,12 @@ unsafe extern "system" fn bar_wnd_proc(
         WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP => {
             let dpi = state.bars[bar_idx].monitor.dpi;
             let (x, y) = lparam_to_dip(lparam, dpi);
+
+            if state.bars[bar_idx].dragging_controls_slider.is_some() {
+                state.bars[bar_idx].dragging_controls_slider = None;
+                let _ = state.display_suite.save();
+                return LRESULT(0);
+            }
 
             if state.bars[bar_idx].dragging_slider.is_some() {
                 state.bars[bar_idx].dragging_slider = None;
@@ -4501,13 +6560,22 @@ unsafe extern "system" fn bar_wnd_proc(
                 WM_MBUTTONUP => BS_BUTTON_MIDDLE,
                 _ => BS_BUTTON_LEFT,
             };
+            let core_x = x + state.bars[bar_idx].hit_map.core_shift_x;
             let was_open = state.bars[bar_idx].core.get_pill().is_open != 0;
-            state.bars[bar_idx].core.on_pointer_up(x, y, btn);
+            state.bars[bar_idx].core.on_pointer_up(core_x, y, btn);
             state.bars[bar_idx].core.tick(0.004);
             let now_open = state.bars[bar_idx].core.get_pill().is_open != 0;
+            if !now_open && was_open {
+                state.close_power_menu();
+                state.blur_pill_input();
+            }
             if now_open && !was_open {
                 state.close_context_menu();
                 state.ai_popover_open = false;
+                state.perf_popover_open = false;
+                state.tray_popover_bar_idx = None;
+                state.controls_popover_bar_idx = None;
+                state.controls_audio_list_open = false;
                 state.audio.refresh_full();
                 state.sync_audio_to_cores();
                 state.bring_bar_to_top(bar_idx);

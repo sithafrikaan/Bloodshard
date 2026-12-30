@@ -9,10 +9,12 @@
 //!   `>top`/`>kill` Top-5 Process Offenders RAM bar graph, Live `#RRGGBB` Color Swatch card,
 //!   Instant Calculator hero card, Quick Commands, Web Triggers, and Everything IPC (`WM_COPYDATA`).
 
+use crate::clipboard_mgr::ClipEntry;
 use crate::compositor::{BackdropRegion, GraphicsCore, WindowSurface};
 use crate::core_abi::{
-    BloodCore, BsColor, BsColorPreview, BsLauncherHit, BsLauncherState, BsPalette, BsRect,
-    BS_CAT_ALL, BS_CAT_APP, BS_CAT_COMMAND, BS_CAT_GAME, BS_CAT_WINDOW, BS_MAX_LAUNCHER_RESULTS,
+    BloodCore, BsColor, BsColorPreview, BsInlineCard, BsLauncherHit, BsLauncherState, BsPalette,
+    BsRect, BS_CAT_ALL, BS_CAT_APP, BS_CAT_COMMAND, BS_CAT_GAME, BS_CAT_WINDOW,
+    BS_MAX_LAUNCHER_RESULTS,
 };
 use crate::indexer::{
     kill_process, launch_item, launch_pinned_target, launch_web_trigger, match_quick_command,
@@ -33,8 +35,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1DeviceContext, ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteTextFormat, DWRITE_FONT_WEIGHT_BOLD, DWRITE_HIT_TEST_METRICS,
@@ -92,6 +93,38 @@ const CATEGORY_CHIPS: &[(i32, &str)] = &[
     (BS_CAT_COMMAND as i32, "Commands"),
 ];
 
+/// Clipboard actions emitted from Search Anything's `>clip` mode back to `AppState`.
+#[derive(Debug, Clone)]
+pub enum ClipUiAction {
+    Copy { id: u64, transform_mode: Option<u32> },
+    TogglePin(u64),
+    ToggleQueue(u64),
+    FlushQueue,
+    ClearUnpinned,
+}
+
+/// Returns `Some(filter)` when the Search query invokes Clipboard History mode (`>clip` or `clip `).
+pub fn parse_clip_query(query: &str) -> Option<&str> {
+    let t = query.trim_start();
+    let lower = t.to_ascii_lowercase();
+    if lower == ">clip" || lower == ">clipboard" {
+        return Some("");
+    }
+    if lower.starts_with(">clip ") {
+        return Some(t[6..].trim());
+    }
+    if lower.starts_with(">clipboard ") {
+        return Some(t[11..].trim());
+    }
+    if lower == "clip" || lower == "clipboard" {
+        return Some("");
+    }
+    if lower.starts_with("clip ") {
+        return Some(t[5..].trim());
+    }
+    None
+}
+
 #[derive(Debug, Clone)]
 enum InputAction {
     QueryChanged,
@@ -106,6 +139,13 @@ enum InputAction {
     KillProcessIdx(usize),
     ApplyColorAccent,
     CopyColorHex,
+    CopyInlineCard,
+    ClipActivate(usize),
+    ClipPin(usize),
+    ClipQueue(usize),
+    ClipTransform(usize),
+    ClipFlushQueue,
+    ClipClearUnpinned,
     ActivateQuickCommand,
     ActivateWebTrigger,
     CopyCalc,
@@ -123,6 +163,7 @@ enum HoverTarget {
     ClearBtn,
     Chip(usize),
     CalcCard,
+    InlineCard,
     ColorApplyBtn,
     ColorCopyBtn,
     QuickCmdRow,
@@ -131,6 +172,12 @@ enum HoverTarget {
     PinUnpin(usize),
     ProcessRow(usize),
     ProcessKillBtn(usize),
+    ClipRow(usize),
+    ClipPin(usize),
+    ClipQueue(usize),
+    ClipTransform(usize),
+    ClipFlushQueue,
+    ClipClearUnpinned,
     ResultRow(usize),
     FooterStudio,
     FooterLock,
@@ -140,12 +187,16 @@ struct HitLayout {
     clear_rect: BsRect,
     chip_rects: [BsRect; 5],
     calc_rect: Option<BsRect>,
+    inline_card_rect: Option<BsRect>,
     color_apply_rect: Option<BsRect>,
     color_copy_rect: Option<BsRect>,
     quick_cmd_rect: Option<BsRect>,
     web_rect: Option<BsRect>,
     pin_rects: Vec<(usize, BsRect, BsRect)>,
     proc_rects: Vec<(usize, BsRect, BsRect)>,
+    clip_rects: Vec<(usize, BsRect, BsRect, BsRect, BsRect)>,
+    clip_flush_rect: Option<BsRect>,
+    clip_clear_rect: Option<BsRect>,
     row_rects: Vec<(usize, BsRect)>,
     footer_studio_rect: BsRect,
     footer_lock_rect: BsRect,
@@ -157,12 +208,16 @@ impl Default for HitLayout {
             clear_rect: BsRect::default(),
             chip_rects: [BsRect::default(); 5],
             calc_rect: None,
+            inline_card_rect: None,
             color_apply_rect: None,
             color_copy_rect: None,
             quick_cmd_rect: None,
             web_rect: None,
             pin_rects: Vec::new(),
             proc_rects: Vec::new(),
+            clip_rects: Vec::new(),
+            clip_flush_rect: None,
+            clip_clear_rect: None,
             row_rects: Vec::new(),
             footer_studio_rect: BsRect::default(),
             footer_lock_rect: BsRect::default(),
@@ -190,6 +245,13 @@ struct LauncherWndState {
     top_proc_selected: usize,
     last_proc_filter: String,
     last_proc_refresh: Option<Instant>,
+    live_card: Option<BsInlineCard>,
+    active_inline_card: Option<BsInlineCard>,
+    clip_entries: Vec<(ClipEntry, bool)>,
+    clip_queue_len: usize,
+    clip_selected: usize,
+    pending_clip_action: Option<ClipUiAction>,
+    uuid_nonce: u64,
     /// Fixed canvas-local target rect of the expanded Search glass card (set once on `open`).
     target_card_local_dip: BsRect,
     /// Last drawn morph card rect in canvas-local DIPs (used for `WM_NCHITTEST` click-through).
@@ -233,6 +295,35 @@ impl LauncherWndState {
         if let Some(r) = self.layout.calc_rect {
             if rect_contains(r, x, y) {
                 return HoverTarget::CalcCard;
+            }
+        }
+        if let Some(r) = self.layout.inline_card_rect {
+            if rect_contains(r, x, y) {
+                return HoverTarget::InlineCard;
+            }
+        }
+        if let Some(r) = self.layout.clip_flush_rect {
+            if rect_contains(r, x, y) {
+                return HoverTarget::ClipFlushQueue;
+            }
+        }
+        if let Some(r) = self.layout.clip_clear_rect {
+            if rect_contains(r, x, y) {
+                return HoverTarget::ClipClearUnpinned;
+            }
+        }
+        for &(idx, row_r, pin_r, q_r, tr_r) in &self.layout.clip_rects {
+            if rect_contains(pin_r, x, y) {
+                return HoverTarget::ClipPin(idx);
+            }
+            if rect_contains(q_r, x, y) {
+                return HoverTarget::ClipQueue(idx);
+            }
+            if rect_contains(tr_r, x, y) {
+                return HoverTarget::ClipTransform(idx);
+            }
+            if rect_contains(row_r, x, y) {
+                return HoverTarget::ClipRow(idx);
             }
         }
         if let Some(r) = self.layout.quick_cmd_rect {
@@ -284,6 +375,10 @@ pub struct LauncherWindow {
     state: Box<LauncherWndState>,
     open_target: bool,
     closed_at: Option<Instant>,
+    cached_pin_keys: Vec<String>,
+    cached_pin_icons: Vec<Option<ID2D1Bitmap1>>,
+    cached_hit_ids: Vec<u64>,
+    cached_hit_icons: Vec<Option<ID2D1Bitmap1>>,
 }
 
 impl LauncherWindow {
@@ -348,6 +443,13 @@ impl LauncherWindow {
             top_proc_selected: 0,
             last_proc_filter: String::new(),
             last_proc_refresh: None,
+            live_card: None,
+            active_inline_card: None,
+            clip_entries: Vec::new(),
+            clip_queue_len: 0,
+            clip_selected: 0,
+            pending_clip_action: None,
+            uuid_nonce: 1,
             target_card_local_dip: BsRect {
                 x: SHADOW_PAD,
                 y: SHADOW_PAD,
@@ -376,6 +478,10 @@ impl LauncherWindow {
             state,
             open_target: false,
             closed_at: None,
+            cached_pin_keys: Vec::new(),
+            cached_pin_icons: Vec::new(),
+            cached_hit_ids: Vec::new(),
+            cached_hit_icons: Vec::new(),
         })
     }
 
@@ -398,6 +504,10 @@ impl LauncherWindow {
         self.closed_at
             .map(|t| t.elapsed() < window)
             .unwrap_or(false)
+    }
+
+    pub fn current_query(&self) -> &str {
+        &self.state.query
     }
 
     /// True while the launcher's open or close morph spring is still in motion (keeps 120fps timer alive).
@@ -433,6 +543,7 @@ impl LauncherWindow {
         &mut self,
         mon: &MonitorInfo,
         origin_rect_screen_dip: Option<BsRect>,
+        center_pop: bool,
         core: &BloodCore,
         index: &mut SearchIndex,
     ) {
@@ -451,7 +562,7 @@ impl LauncherWindow {
         self.state.top_proc_selected = 0;
         self.state.last_proc_refresh = None;
 
-        self.configure_fixed_morph_canvas(mon, origin_rect_screen_dip, core);
+        self.configure_fixed_morph_canvas(mon, origin_rect_screen_dip, center_pop, core);
 
         index.sync_to_core(core);
         core.launcher_set_category_filter(BS_CAT_ALL);
@@ -503,6 +614,7 @@ impl LauncherWindow {
         &mut self,
         mon: &MonitorInfo,
         origin_rect_screen_dip: Option<BsRect>,
+        center_pop: bool,
         core: &BloodCore,
     ) {
         self.state.dpi = mon.dpi;
@@ -519,7 +631,20 @@ impl LauncherWindow {
         let min_x = work_l + 12.0;
         let max_x = (work_r - CARD_W - 12.0).max(min_x);
 
-        let (target_x, target_y, eff_origin, morph_upward) = if let Some(orig) = origin_rect_screen_dip {
+        let (target_x, target_y, eff_origin, morph_upward) = if center_pop {
+            // Center Pop mode: float cleanly in the upper-center of the active monitor!
+            let tx = (work_l + (work_r - work_l - CARD_W) * 0.5).clamp(min_x, max_x);
+            let ty = (work_t + ((work_b - work_t - CARD_H) * 0.34).max(18.0))
+                .min((work_b - CARD_H - 18.0).max(work_t + 10.0));
+            let center_orig = BsRect {
+                x: tx,
+                y: ty,
+                w: CARD_W,
+                h: CARD_H,
+                radius: CARD_RADIUS,
+            };
+            (tx, ty, Some(center_orig), true)
+        } else if let Some(orig) = origin_rect_screen_dip {
             let bar_is_top = (orig.y + orig.h * 0.5) < mon_mid_y;
             // Horizontally anchor cleanly to the Search shard's left edge, clamped inside rc_work
             let tx = orig.x.clamp(min_x, max_x);
@@ -620,6 +745,8 @@ impl LauncherWindow {
                 InputAction::QueryChanged => {
                     self.state.scroll_offset = 0;
                     self.state.top_proc_selected = 0;
+                    self.state.clip_selected = 0;
+                    self.state.uuid_nonce = self.state.uuid_nonce.wrapping_add(1);
                     core.launcher_set_query(&self.state.query);
                     if index.update_file_query(&self.state.query, self.hwnd) {
                         index.sync_to_core(core);
@@ -653,7 +780,13 @@ impl LauncherWindow {
                     core.launcher_set_category_filter(cat);
                 }
                 InputAction::MoveSelection(delta) => {
-                    if parse_process_query(&self.state.query).is_some()
+                    if parse_clip_query(&self.state.query).is_some()
+                        && !self.state.clip_entries.is_empty()
+                    {
+                        let len = self.state.clip_entries.len() as i32;
+                        let cur = self.state.clip_selected as i32;
+                        self.state.clip_selected = (((cur + delta) % len + len) % len) as usize;
+                    } else if parse_process_query(&self.state.query).is_some()
                         && !self.state.top_processes.is_empty()
                     {
                         let len = self.state.top_processes.len() as i32;
@@ -699,6 +832,72 @@ impl LauncherWindow {
                         self.state.copied_until = Some(Instant::now() + Duration::from_millis(1200));
                     }
                 }
+                InputAction::CopyInlineCard => {
+                    if let Some(ref card) = self.state.active_inline_card {
+                        if !card.copy_value.is_empty() {
+                            copy_text_to_clipboard(self.hwnd, &card.copy_value);
+                            self.state.copied_until =
+                                Some(Instant::now() + Duration::from_millis(1200));
+                            self.state.status_flash = Some((
+                                format!("Copied {} result", card.badge),
+                                Instant::now() + Duration::from_millis(1300),
+                            ));
+                        }
+                    }
+                }
+                InputAction::ClipActivate(idx) => {
+                    if let Some((entry, _)) = self.state.clip_entries.get(idx) {
+                        self.state.pending_clip_action = Some(ClipUiAction::Copy {
+                            id: entry.id,
+                            transform_mode: None,
+                        });
+                        self.state.copied_until =
+                            Some(Instant::now() + Duration::from_millis(1100));
+                        self.close(core);
+                    }
+                }
+                InputAction::ClipPin(idx) => {
+                    if let Some((entry, _)) = self.state.clip_entries.get(idx) {
+                        self.state.pending_clip_action = Some(ClipUiAction::TogglePin(entry.id));
+                    }
+                }
+                InputAction::ClipQueue(idx) => {
+                    if let Some((entry, _)) = self.state.clip_entries.get(idx) {
+                        self.state.pending_clip_action = Some(ClipUiAction::ToggleQueue(entry.id));
+                    }
+                }
+                InputAction::ClipTransform(idx) => {
+                    if let Some((entry, _)) = self.state.clip_entries.get(idx) {
+                        let mode = if entry.kind == crate::clipboard_mgr::ClipKind::Code {
+                            4u32 // JSON Pretty
+                        } else {
+                            0u32 // UPPERCASE
+                        };
+                        self.state.pending_clip_action = Some(ClipUiAction::Copy {
+                            id: entry.id,
+                            transform_mode: Some(mode),
+                        });
+                        self.state.status_flash = Some((
+                            if mode == 4 {
+                                "Copied Pretty JSON".to_string()
+                            } else {
+                                "Copied UPPERCASE".to_string()
+                            },
+                            Instant::now() + Duration::from_millis(1200),
+                        ));
+                    }
+                }
+                InputAction::ClipFlushQueue => {
+                    self.state.pending_clip_action = Some(ClipUiAction::FlushQueue);
+                    self.state.status_flash = Some((
+                        "Paste Queue copied to clipboard!".to_string(),
+                        Instant::now() + Duration::from_millis(1400),
+                    ));
+                    self.close(core);
+                }
+                InputAction::ClipClearUnpinned => {
+                    self.state.pending_clip_action = Some(ClipUiAction::ClearUnpinned);
+                }
                 InputAction::ActivateQuickCommand => {
                     if let Some(qc) = match_quick_command(&self.state.query) {
                         host_cmd = Some(qc.command);
@@ -730,7 +929,17 @@ impl LauncherWindow {
                     }
                 }
                 InputAction::ActivateSelected => {
-                    if parse_process_query(&self.state.query).is_some() {
+                    if parse_clip_query(&self.state.query).is_some() {
+                        if let Some((entry, _)) =
+                            self.state.clip_entries.get(self.state.clip_selected)
+                        {
+                            self.state.pending_clip_action = Some(ClipUiAction::Copy {
+                                id: entry.id,
+                                transform_mode: None,
+                            });
+                            self.close(core);
+                        }
+                    } else if parse_process_query(&self.state.query).is_some() {
                         if let Some(proc) = self
                             .state
                             .top_processes
@@ -746,6 +955,16 @@ impl LauncherWindow {
                                 self.state.top_processes = snapshot_top_processes(&filter, 5);
                                 self.state.last_proc_refresh = Some(Instant::now());
                             }
+                        }
+                    } else if let Some(ref card) = self.state.active_inline_card {
+                        if !card.copy_value.is_empty() {
+                            copy_text_to_clipboard(self.hwnd, &card.copy_value);
+                            self.state.copied_until =
+                                Some(Instant::now() + Duration::from_millis(1200));
+                            self.state.status_flash = Some((
+                                format!("Copied {} result", card.badge),
+                                Instant::now() + Duration::from_millis(1300),
+                            ));
                         }
                     } else if let Some(qc) = match_quick_command(&self.state.query) {
                         host_cmd = Some(qc.command);
@@ -873,6 +1092,15 @@ impl LauncherWindow {
         };
         let color_preview = core.launcher_get_color_preview().unwrap_or_default();
 
+        // Pure-Blood Instant Answers + DevTools + Async Live Tools card evaluation
+        let inline_card = evaluate_inline_card(
+            core,
+            &self.state.query,
+            self.state.uuid_nonce,
+            self.state.live_card.as_ref(),
+        );
+        self.state.active_inline_card = inline_card.clone();
+
         let mut hits = Vec::with_capacity(st.result_count as usize);
         for i in 0..st.result_count.min(BS_MAX_LAUNCHER_RESULTS) {
             if let Some(h) = core.launcher_get_result(i) {
@@ -939,11 +1167,31 @@ impl LauncherWindow {
             morph_alpha.clamp(0.0, 1.0),
             &calc_preview,
             color_preview,
+            inline_card.as_ref(),
             &hits,
             index,
         );
 
         host_cmd
+    }
+
+    /// Feeds live tool cards (FX/Weather/Dictionary/Translator/Speedtest) and Clipboard History snapshot.
+    pub fn set_v1_tools_state(
+        &mut self,
+        live_card: Option<BsInlineCard>,
+        clip_entries: Vec<(ClipEntry, bool)>,
+        clip_queue_len: usize,
+    ) {
+        self.state.live_card = live_card;
+        self.state.clip_entries = clip_entries;
+        self.state.clip_queue_len = clip_queue_len;
+        if self.state.clip_selected >= self.state.clip_entries.len() {
+            self.state.clip_selected = self.state.clip_entries.len().saturating_sub(1);
+        }
+    }
+
+    pub fn drain_clip_action(&mut self) -> Option<ClipUiAction> {
+        self.state.pending_clip_action.take()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -956,9 +1204,11 @@ impl LauncherWindow {
         alpha: f32,
         calc_preview: &str,
         color_preview: BsColorPreview,
+        inline_card: Option<&BsInlineCard>,
         hits: &[BsLauncherHit],
         index: &SearchIndex,
     ) -> windows::core::Result<()> {
+        let clip_mode = parse_clip_query(&self.state.query);
         let proc_mode = parse_process_query(&self.state.query);
         let quick_cmd = match_quick_command(&self.state.query);
         let web_match = match_web_trigger(&self.state.query);
@@ -992,23 +1242,45 @@ impl LauncherWindow {
             self.surface.set_backdrop_regions(&[]);
         }
 
-        // Pre-fetch cached real Windows HICON bitmaps for visible Pinned tiles & Result rows
+        // Reuse resolved icon bitmaps across 180Hz morph frames (zero HashMap/String churn!)
         let pin_count = self.state.pinned_items.len().min(8);
-        let mut pin_icons: Vec<Option<ID2D1Bitmap1>> = Vec::with_capacity(pin_count);
-        for i in 0..pin_count {
-            let target = self.state.pinned_items[i].target.clone();
-            pin_icons.push(self.surface.get_or_load_path_icon(&target));
+        let pins_unchanged = self.cached_pin_keys.len() == pin_count
+            && self
+                .cached_pin_keys
+                .iter()
+                .zip(self.state.pinned_items.iter().take(pin_count))
+                .all(|(k, p)| k == &p.target);
+        if !pins_unchanged {
+            self.cached_pin_keys.clear();
+            self.cached_pin_icons.clear();
+            for i in 0..pin_count {
+                let target = self.state.pinned_items[i].target.clone();
+                self.cached_pin_icons
+                    .push(self.surface.get_or_load_path_icon(&target));
+                self.cached_pin_keys.push(target);
+            }
         }
-
-        let mut hit_icons: Vec<Option<ID2D1Bitmap1>> = Vec::with_capacity(hits.len());
-        for hit in hits {
-            let bmp = index
-                .get_by_id(hit.item_id)
-                .map(|it| it.icon_probe_target())
-                .filter(|p| !p.is_empty())
-                .and_then(|p| self.surface.get_or_load_path_icon(&p));
-            hit_icons.push(bmp);
+        let hits_unchanged = self.cached_hit_ids.len() == hits.len()
+            && self
+                .cached_hit_ids
+                .iter()
+                .zip(hits.iter())
+                .all(|(&id, h)| id == h.item_id);
+        if !hits_unchanged {
+            self.cached_hit_ids.clear();
+            self.cached_hit_icons.clear();
+            for hit in hits {
+                let bmp = index
+                    .get_by_id(hit.item_id)
+                    .map(|it| it.icon_probe_target())
+                    .filter(|p| !p.is_empty())
+                    .and_then(|p| self.surface.get_or_load_path_icon(&p));
+                self.cached_hit_ids.push(hit.item_id);
+                self.cached_hit_icons.push(bmp);
+            }
         }
+        let pin_icons = &self.cached_pin_icons;
+        let hit_icons = &self.cached_hit_icons;
 
         unsafe {
             let ctx = &self.surface.d2d_ctx;
@@ -1025,28 +1297,15 @@ impl LauncherWindow {
                 draw_launcher_glass_shell(ctx, palette, card, alpha, live_blur)?;
 
                 if content_alpha > 0.02 && card.w > 120.0 && card.h > 70.0 {
-                    // Clip inner contents crisply to the EXACT morphing rounded rectangle via GPU layer!
-                    let clip_geom = gfx
-                        .d2d_factory
-                        .CreateRoundedRectangleGeometry(&to_rounded(card))
-                        .ok();
-                    let pushed_layer = if let Some(geom) = clip_geom {
-                        let mut params = D2D1_LAYER_PARAMETERS1 {
-                            contentBounds: to_rect(card),
-                            geometricMask: std::mem::ManuallyDrop::new(Some(geom.into())),
-                            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                            maskTransform: windows::Foundation::Numerics::Matrix3x2::identity(),
-                            opacity: 1.0,
-                            opacityBrush: std::mem::ManuallyDrop::new(None),
-                            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
-                        };
-                        ctx.PushLayer(&params, None);
-                        std::mem::ManuallyDrop::drop(&mut params.geometricMask);
-                        true
-                    } else {
-                        ctx.PushAxisAlignedClip(&to_rect(card), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                        false
+                    // Zero-allocation axis-aligned clip inset inside card corners (eliminates
+                    // offscreen GPU PushLayer render-target allocation & blit on every 180Hz frame!)
+                    let clip_r = D2D_RECT_F {
+                        left: card.x + 2.0,
+                        top: card.y + 2.0,
+                        right: (card.x + card.w - 2.0).max(card.x + 2.0),
+                        bottom: (card.y + card.h - 2.0).max(card.y + 2.0),
                     };
+                    ctx.PushAxisAlignedClip(&clip_r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
                     let text_pri = ctx
                         .CreateSolidColorBrush(&to_d2d(palette.text_primary, content_alpha), None)?;
@@ -1276,7 +1535,26 @@ impl LauncherWindow {
                     let content_w = inner.w - 36.0;
                     let content_bottom = inner.y + inner.h - FOOTER_H - 8.0;
 
-                    if let Some(filter) = proc_mode {
+                    if let Some(filter) = clip_mode {
+                        draw_clipboard_panel(
+                            ctx,
+                            gfx,
+                            palette,
+                            content_x,
+                            cur_y,
+                            content_w,
+                            content_bottom - cur_y,
+                            filter,
+                            &self.state.clip_entries,
+                            self.state.clip_queue_len,
+                            self.state.clip_selected,
+                            self.state.hover,
+                            content_alpha,
+                            &mut layout.clip_rects,
+                            &mut layout.clip_flush_rect,
+                            &mut layout.clip_clear_rect,
+                        )?;
+                    } else if let Some(filter) = proc_mode {
                         draw_process_offenders_panel(
                             ctx,
                             gfx,
@@ -1321,7 +1599,35 @@ impl LauncherWindow {
                             cur_y += COLOR_H + 8.0;
                         }
 
-                        if !calc_preview.is_empty() {
+                        if let Some(ic) = inline_card {
+                            let ic_r = BsRect {
+                                x: content_x,
+                                y: cur_y,
+                                w: content_w,
+                                h: CALC_H,
+                                radius: 14.0,
+                            };
+                            layout.inline_card_rect = Some(ic_r);
+                            let hovered = self.state.hover == HoverTarget::InlineCard;
+                            let just_copied = self
+                                .state
+                                .copied_until
+                                .map(|t| Instant::now() < t)
+                                .unwrap_or(false);
+                            draw_inline_card(
+                                ctx,
+                                gfx,
+                                palette,
+                                ic_r,
+                                ic,
+                                hovered,
+                                just_copied,
+                                content_alpha,
+                            )?;
+                            cur_y += CALC_H + 8.0;
+                        }
+
+                        if !calc_preview.is_empty() && inline_card.is_none() {
                             let calc_r = BsRect {
                                 x: content_x,
                                 y: cur_y,
@@ -1410,6 +1716,7 @@ impl LauncherWindow {
 
                         if hits.is_empty()
                             && calc_preview.is_empty()
+                            && inline_card.is_none()
                             && color_preview.valid == 0
                             && quick_cmd.is_none()
                             && web_match.is_none()
@@ -1614,11 +1921,7 @@ impl LauncherWindow {
                     ctx.FillRoundedRectangle(&to_rounded(lock_r), &lk_bg);
                     draw_text(ctx, &gfx.fonts.badge_small, "Lock", to_rect(lock_r), &text_sec);
 
-                    if pushed_layer {
-                        ctx.PopLayer();
-                    } else {
-                        ctx.PopAxisAlignedClip();
-                    }
+                    ctx.PopAxisAlignedClip();
                 }
             }
 
@@ -3361,6 +3664,27 @@ unsafe extern "system" fn launcher_wnd_proc(
                 HoverTarget::CalcCard => {
                     st.push_action(InputAction::CopyCalc);
                 }
+                HoverTarget::InlineCard => {
+                    st.push_action(InputAction::CopyInlineCard);
+                }
+                HoverTarget::ClipRow(idx) => {
+                    st.push_action(InputAction::ClipActivate(idx));
+                }
+                HoverTarget::ClipPin(idx) => {
+                    st.push_action(InputAction::ClipPin(idx));
+                }
+                HoverTarget::ClipQueue(idx) => {
+                    st.push_action(InputAction::ClipQueue(idx));
+                }
+                HoverTarget::ClipTransform(idx) => {
+                    st.push_action(InputAction::ClipTransform(idx));
+                }
+                HoverTarget::ClipFlushQueue => {
+                    st.push_action(InputAction::ClipFlushQueue);
+                }
+                HoverTarget::ClipClearUnpinned => {
+                    st.push_action(InputAction::ClipClearUnpinned);
+                }
                 HoverTarget::QuickCmdRow => {
                     st.push_action(InputAction::ActivateQuickCommand);
                 }
@@ -3509,4 +3833,468 @@ unsafe fn draw_text(
         D2D1_DRAW_TEXT_OPTIONS_CLIP,
         DWRITE_MEASURING_MODE_NATURAL,
     );
+}
+
+fn evaluate_inline_card(
+    core: &BloodCore,
+    query: &str,
+    nonce: u64,
+    live_card: Option<&BsInlineCard>,
+) -> Option<BsInlineCard> {
+    let trimmed = query.trim();
+    if trimmed.len() < 2 {
+        return None;
+    }
+
+    // 1. Pure-Blood DevTools Mini-Suite (UUID v4, Base64, URL codec, SHA-256, Unix TS, JSON, Hex/Dec)
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let ent_hi = splitmix64(nanos ^ (nonce.wrapping_mul(0xBF58_476D_1CE4_E5B9)));
+    let ent_lo = splitmix64(ent_hi ^ (std::process::id() as u64).wrapping_mul(0x94D0_49BB_1331_11EB));
+    if let Some(dev) = core.eval_devtool(trimmed, now_unix, ent_hi, ent_lo) {
+        return Some(dev);
+    }
+
+    // 2. Pure-Blood Instant Answers (World Timezones, Date Math, Units, OKLCH)
+    let (y, m, d, h, mi) = utc_ymdhm_now();
+    if let Some(ans) = core.eval_answer(trimmed, y, m, d, h, mi) {
+        return Some(ans);
+    }
+
+    // 3. On-Demand Async Live Web Tools (FX, Weather, Dictionary, Translator, Speedtest)
+    live_card.cloned()
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+fn utc_ymdhm_now() -> (i32, i32, i32, i32, i32) {
+    let st = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };
+    (
+        st.wYear as i32,
+        st.wMonth as i32,
+        st.wDay as i32,
+        st.wHour as i32,
+        st.wMinute as i32,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_inline_card(
+    ctx: &ID2D1DeviceContext,
+    gfx: &GraphicsCore,
+    palette: &BsPalette,
+    r: BsRect,
+    card: &BsInlineCard,
+    hovered: bool,
+    just_copied: bool,
+    alpha: f32,
+) -> windows::core::Result<()> {
+    let bg_a = if hovered { 0.24 } else { 0.16 };
+    let bg = ctx.CreateSolidColorBrush(&to_d2d(palette.accent, alpha * bg_a), None)?;
+    ctx.FillRoundedRectangle(&to_rounded(r), &bg);
+
+    let rim = ctx.CreateSolidColorBrush(
+        &to_d2d(palette.accent, alpha * if hovered { 0.90 } else { 0.62 }),
+        None,
+    )?;
+    ctx.DrawRoundedRectangle(&to_rounded(r), &rim, 1.2, None);
+
+    // Colored category badge pill on left
+    let badge_w = ((card.badge.len() as f32) * 7.2 + 18.0).clamp(58.0, 108.0);
+    let badge_r = BsRect {
+        x: r.x + 14.0,
+        y: r.y + 12.0,
+        w: badge_w,
+        h: 20.0,
+        radius: 6.0,
+    };
+    let badge_bg = ctx.CreateSolidColorBrush(&to_d2d(palette.accent, alpha * 0.92), None)?;
+    ctx.FillRoundedRectangle(&to_rounded(badge_r), &badge_bg);
+    let white = ctx.CreateSolidColorBrush(
+        &D2D1_COLOR_F {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: alpha,
+        },
+        None,
+    )?;
+    draw_text(ctx, &gfx.fonts.badge_small, &card.badge, to_rect(badge_r), &white);
+
+    let pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
+    let sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, alpha), None)?;
+
+    // Right copy status pill
+    let copy_w = 96.0;
+    let copy_r = BsRect {
+        x: r.x + r.w - copy_w - 14.0,
+        y: r.y + (r.h - 28.0) * 0.5,
+        w: copy_w,
+        h: 28.0,
+        radius: 8.0,
+    };
+    if !card.copy_value.is_empty() {
+        let copy_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(
+                if just_copied {
+                    palette.ok_color
+                } else {
+                    palette.text_primary
+                },
+                alpha * if just_copied { 0.85 } else { 0.14 },
+            ),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(copy_r), &copy_bg);
+        let lbl = if just_copied { "✓ Copied" } else { "Enter · Copy" };
+        draw_text(ctx, &gfx.fonts.badge_small, lbl, to_rect(copy_r), &pri);
+    }
+
+    // Primary answer title + subtitle with DirectWrite ellipsis
+    let text_right = copy_r.x - 10.0;
+    draw_text_ellipsis(
+        ctx,
+        &gfx.dwrite,
+        &gfx.fonts.result_title,
+        &card.title,
+        D2D_RECT_F {
+            left: r.x + 14.0 + badge_w + 10.0,
+            top: r.y + 10.0,
+            right: text_right,
+            bottom: r.y + 38.0,
+        },
+        &pri,
+    );
+    draw_text_ellipsis(
+        ctx,
+        &gfx.dwrite,
+        &gfx.fonts.result_sub,
+        &card.subtitle,
+        D2D_RECT_F {
+            left: r.x + 14.0,
+            top: r.y + 42.0,
+            right: text_right,
+            bottom: r.y + r.h - 8.0,
+        },
+        &sec,
+    );
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_clipboard_panel(
+    ctx: &ID2D1DeviceContext,
+    gfx: &GraphicsCore,
+    palette: &BsPalette,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    filter: &str,
+    entries: &[(ClipEntry, bool)],
+    queue_len: usize,
+    selected: usize,
+    hover: HoverTarget,
+    alpha: f32,
+    out_rows: &mut Vec<(usize, BsRect, BsRect, BsRect, BsRect)>,
+    out_flush: &mut Option<BsRect>,
+    out_clear: &mut Option<BsRect>,
+) -> windows::core::Result<()> {
+    let pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
+    let sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, alpha), None)?;
+    let acc = ctx.CreateSolidColorBrush(&to_d2d(palette.accent, alpha), None)?;
+
+    let header = if filter.is_empty() {
+        format!("CLIPBOARD HISTORY ({}) · Password Managers Auto-Excluded", entries.len())
+    } else {
+        format!("CLIPBOARD FILTER \"{filter}\" ({} matches)", entries.len())
+    };
+    draw_text_ellipsis(
+        ctx,
+        &gfx.dwrite,
+        &gfx.fonts.metric_lbl,
+        &header,
+        D2D_RECT_F {
+            left: x + 4.0,
+            top: y + 4.0,
+            right: x + w - 180.0,
+            bottom: y + 24.0,
+        },
+        &sec,
+    );
+
+    // Clear Unpinned button
+    let clear_r = BsRect {
+        x: x + w - 60.0,
+        y: y + 1.0,
+        w: 58.0,
+        h: 22.0,
+        radius: 7.0,
+    };
+    *out_clear = Some(clear_r);
+    let clr_hov = hover == HoverTarget::ClipClearUnpinned;
+    let clr_bg = ctx.CreateSolidColorBrush(
+        &to_d2d(palette.text_primary, alpha * if clr_hov { 0.20 } else { 0.10 }),
+        None,
+    )?;
+    ctx.FillRoundedRectangle(&to_rounded(clear_r), &clr_bg);
+    draw_text(ctx, &gfx.fonts.badge_small, "Clear", to_rect(clear_r), &sec);
+
+    // Paste Queue Flush button (shown whenever >= 1 item is queued!)
+    if queue_len > 0 {
+        let flush_r = BsRect {
+            x: clear_r.x - 118.0,
+            y: y + 1.0,
+            w: 112.0,
+            h: 22.0,
+            radius: 7.0,
+        };
+        *out_flush = Some(flush_r);
+        let fl_hov = hover == HoverTarget::ClipFlushQueue;
+        let fl_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(palette.accent, alpha * if fl_hov { 0.96 } else { 0.80 }),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(flush_r), &fl_bg);
+        let white = ctx.CreateSolidColorBrush(
+            &D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: alpha,
+            },
+            None,
+        )?;
+        let lbl = format!("Paste Queue ({queue_len})");
+        draw_text(ctx, &gfx.fonts.badge_small, &lbl, to_rect(flush_r), &white);
+    }
+
+    if entries.is_empty() {
+        draw_text(
+            ctx,
+            &gfx.fonts.panel_body,
+            "Clipboard history is empty — copy any text, link, #hex, or JSON to see it here!",
+            D2D_RECT_F {
+                left: x + 4.0,
+                top: y + 40.0,
+                right: x + w - 4.0,
+                bottom: y + 96.0,
+            },
+            &sec,
+        );
+        return Ok(());
+    }
+
+    let mut cur_y = y + 28.0;
+    let row_h = 46.0;
+    for (idx, (entry, is_queued)) in entries.iter().enumerate() {
+        if cur_y + row_h > y + h {
+            break;
+        }
+        let row_r = BsRect {
+            x,
+            y: cur_y,
+            w,
+            h: row_h - 4.0,
+            radius: 10.0,
+        };
+        let is_sel = idx == selected;
+        let is_hov = matches!(
+            hover,
+            HoverTarget::ClipRow(i)
+                | HoverTarget::ClipPin(i)
+                | HoverTarget::ClipQueue(i)
+                | HoverTarget::ClipTransform(i)
+                if i == idx
+        );
+        let bg_col = if is_sel {
+            palette.accent
+        } else {
+            palette.text_primary
+        };
+        let bg_a = if is_sel {
+            0.22
+        } else if is_hov {
+            0.10
+        } else {
+            0.05
+        };
+        let bg = ctx.CreateSolidColorBrush(&to_d2d(bg_col, alpha * bg_a), None)?;
+        ctx.FillRoundedRectangle(&to_rounded(row_r), &bg);
+        if is_sel {
+            ctx.DrawRoundedRectangle(&to_rounded(row_r), &acc, 1.0, None);
+        }
+
+        // Kind badge
+        let badge_r = BsRect {
+            x: row_r.x + 10.0,
+            y: row_r.y + 11.0,
+            w: 46.0,
+            h: 20.0,
+            radius: 5.0,
+        };
+        let badge_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(
+                if entry.pinned {
+                    palette.accent
+                } else {
+                    palette.text_primary
+                },
+                alpha * if entry.pinned { 0.85 } else { 0.14 },
+            ),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(badge_r), &badge_bg);
+        draw_text(
+            ctx,
+            &gfx.fonts.badge_small,
+            entry.kind.badge(),
+            to_rect(badge_r),
+            &pri,
+        );
+
+        // Action buttons on right: [Pin] [+Q] [Aa/{ }]
+        let tr_r = BsRect {
+            x: row_r.x + row_r.w - 42.0,
+            y: row_r.y + 9.0,
+            w: 34.0,
+            h: 24.0,
+            radius: 6.0,
+        };
+        let q_r = BsRect {
+            x: tr_r.x - 40.0,
+            y: row_r.y + 9.0,
+            w: 34.0,
+            h: 24.0,
+            radius: 6.0,
+        };
+        let pin_r = BsRect {
+            x: q_r.x - 40.0,
+            y: row_r.y + 9.0,
+            w: 34.0,
+            h: 24.0,
+            radius: 6.0,
+        };
+        out_rows.push((idx, row_r, pin_r, q_r, tr_r));
+
+        let pin_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(
+                if entry.pinned {
+                    palette.accent
+                } else {
+                    palette.text_primary
+                },
+                alpha
+                    * if hover == HoverTarget::ClipPin(idx) {
+                        0.45
+                    } else if entry.pinned {
+                        0.30
+                    } else {
+                        0.09
+                    },
+            ),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(pin_r), &pin_bg);
+        draw_text(
+            ctx,
+            &gfx.fonts.badge_small,
+            if entry.pinned { "★" } else { "☆" },
+            to_rect(pin_r),
+            &pri,
+        );
+
+        let q_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(
+                if *is_queued {
+                    palette.ok_color
+                } else {
+                    palette.text_primary
+                },
+                alpha
+                    * if hover == HoverTarget::ClipQueue(idx) {
+                        0.45
+                    } else if *is_queued {
+                        0.35
+                    } else {
+                        0.09
+                    },
+            ),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(q_r), &q_bg);
+        draw_text(
+            ctx,
+            &gfx.fonts.badge_small,
+            if *is_queued { "✓Q" } else { "+Q" },
+            to_rect(q_r),
+            &pri,
+        );
+
+        let tr_bg = ctx.CreateSolidColorBrush(
+            &to_d2d(
+                palette.text_primary,
+                alpha * if hover == HoverTarget::ClipTransform(idx) { 0.25 } else { 0.09 },
+            ),
+            None,
+        )?;
+        ctx.FillRoundedRectangle(&to_rounded(tr_r), &tr_bg);
+        let tr_lbl = if entry.kind == crate::clipboard_mgr::ClipKind::Code {
+            "{ }"
+        } else {
+            "AA"
+        };
+        draw_text(ctx, &gfx.fonts.badge_small, tr_lbl, to_rect(tr_r), &sec);
+
+        // Preview text & source app
+        let text_left = badge_r.x + badge_r.w + 10.0;
+        let text_right = pin_r.x - 8.0;
+        draw_text_ellipsis(
+            ctx,
+            &gfx.dwrite,
+            &gfx.fonts.result_title,
+            &entry.preview,
+            D2D_RECT_F {
+                left: text_left,
+                top: row_r.y + 4.0,
+                right: text_right,
+                bottom: row_r.y + 24.0,
+            },
+            &pri,
+        );
+        let sub = if entry.source_app.is_empty() {
+            "Click or Enter to copy".to_string()
+        } else {
+            format!("From {} · Enter to copy", entry.source_app)
+        };
+        draw_text_ellipsis(
+            ctx,
+            &gfx.dwrite,
+            &gfx.fonts.result_sub,
+            &sub,
+            D2D_RECT_F {
+                left: text_left,
+                top: row_r.y + 23.0,
+                right: text_right,
+                bottom: row_r.y + row_r.h - 2.0,
+            },
+            &sec,
+        );
+
+        cur_y += row_h;
+    }
+
+    Ok(())
 }

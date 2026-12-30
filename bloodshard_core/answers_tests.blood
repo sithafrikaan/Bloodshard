@@ -1,0 +1,47 @@
+namespace bloodshard_core.answers
+
+test "world timezones and conversions" {
+    let r = eval_answer("now in tokyo", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert r.matched
+    assert r.copy_value == "21:00"
+
+    let c = eval_answer("3pm pst in gmt", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert c.matched
+    assert c.copy_value == "23:00"
+
+    let sa = eval_answer("10:00 london in sast", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert sa.matched
+    assert sa.copy_value == "12:00"
+}
+
+test "date math handles leap years and offsets" {
+    let r = eval_answer("days until jan 1", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert r.matched
+    assert r.copy_value == "3"
+
+    let w = eval_answer("2 weeks from today", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert w.matched
+    assert w.copy_value == "2027-01-12"
+}
+
+test "unit conversions and oklch color" {
+    let net = eval_answer("1000 mbps to mb/s", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert net.matched
+    assert net.title == "125 MB/s"
+
+    let temp = eval_answer("100 c to f", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert temp.matched
+    assert temp.title == "212 °F"
+
+    let fps = eval_answer("100 fps to ms", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert fps.matched
+    assert fps.title == "10 ms"
+
+    let (l, c, _) = rgb_to_oklch(255u8, 255u8, 255u8)
+    assert l > 0.99 && l < 1.01
+    assert c < 0.002
+
+    let okq = eval_answer("oklch #E11D48", 2026i32, 12i32, 29i32, 12i32, 0i32)
+    assert okq.matched
+    assert okq.badge == "OKLCH"
+}

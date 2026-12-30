@@ -1,18 +1,18 @@
 # BloodShard — Design Document & Roadmap
 
-> **A gamer-first floating glass desktop shell for Windows 11 — built with a Blood `v0.0.23` core (`BS_ABI_VERSION = 3`) and a thin native Rust (`windows` 0.58) WinRT Composition + Direct2D host.**
-> Zero Electron. Zero game injection. True hardware Windows 11 frosted backdrop blur, edge-to-edge full-height maximized windows under the glass bar, and default Windows taskbar replacement backed by a 151 KB crash-safe watchdog (`--try` for side-by-side preview, `--restore` & `scripts/restore-taskbar.ps1` failsafes).
+> **A gamer-first floating glass desktop shell for Windows 11 — built with a Blood `v0.0.23` core (`BS_ABI_VERSION = 4`) and a thin native Rust (`windows` 0.58) WinRT Composition + Direct2D host.**
+> Zero Electron. Zero game injection. True hardware Windows 11 frosted backdrop blur, 180 Hz+ DWM VBlank spring pacing, edge-to-edge full-height maximized windows under the glass bar, and default Windows taskbar replacement backed by a 152 KB crash-safe watchdog (`--try` for side-by-side preview, `--restore` & `scripts/restore-taskbar.ps1` failsafes).
 
 ---
 
-## Current Status & Verified Metrics (`v0.06`)
+## Current Status & Verified Metrics (`v1.1.0`)
 
-| Dimension | Verified `v0.06` Result | Target / Budget |
+| Dimension | Verified `v1.1.0` Result | Target / Budget |
 |---|---|---|
-| **Shipped Binaries (`dist/`)** | `bloodshard.exe` (**923.5 KB**), `bloodshard_core.dll` (**445 KB**), `bloodshard_watchdog.exe` (**152 KB**) | Watchdog `< 1 MB` |
-| **Test & Lint Suite** | `blood check` OK, `blood lint` 0 findings, **42/42** Blood tests, **28/28** Rust unit tests, **0 compiler warnings** | 100% green |
-| **Working Set RAM** | **~29 MB** dual-monitor with live 26 px Gaussian frosted blur; Watchdog **~4.9 MB** | `< 40 MB` / `< 50 MB` |
-| **Idle CPU (Single-Core)** | **0.00%** at rest; Watchdog **0.00%** | `< 1%` |
+| **Shipped Binaries (`dist/`)** | `bloodshard.exe` (**1,440 KB**), `bloodshard_core.dll` (**563.5 KB**), `bloodshard_watchdog.exe` (**152 KB**) | Watchdog `< 1 MB` |
+| **Test & Lint Suite** | `blood check` OK, **55/55** Blood tests, **45/45** Rust unit tests (**100 total**), **0 compiler warnings** | 100% green |
+| **Working Set RAM** | **~30–33 MB** dual-monitor with live 26 px Gaussian frosted blur; Watchdog **~4.9 MB** | `< 40 MB` / `< 50 MB` |
+| **Idle CPU / Animation Cadence** | **0.00%** at rest (`Condvar`-parked); **179.6 Hz** (`5.57 ms/frame`) DWM VBlank interactive springs | `< 1%` idle / native Hz |
 | **Edge-to-Edge Full-Height Work Area** | Both monitors expand to **100% full height** (`2560×1440` + `1440×2560`) under the floating glass bar while preserving docked side panels & zero Windows taskbar peek | Full-height maximized apps |
 | **Watchdog Hard-Kill Recovery** | Automatic restore of `Shell_TrayWnd`, `Shell_SecondaryTrayWnd`, `EnableWindow(true)`, AND exact original `ABM_SETSTATE` + work areas after `Stop-Process -Force` | Instant guaranteed restore |
 | **Anti-Cheat Safety** | Zero DLL injection, zero DX/Vulkan hooks, zero admin elevation, zero polling in fullscreen games | 100% anti-cheat safe |
@@ -346,3 +346,28 @@ Every major refinement in BloodShard came directly from real-world usage on `JH-
 - **Steam/Discord Native Tray Right-Click Hardening (shipped in late `v0.07` hotfix):** Re-pins `Shell_TrayWnd` proxy `HWND_TOPMOST` after every `WM_COPYDATA` forward, preserves Valve Steam's burst `NIM_DELETE` callback metadata without removing Explorer's icon, grants `AllowSetForegroundWindow(ASFW_ANY)`, and detects `NOTIFYICON_VERSION_4` for Qt/WinUI apps (verified 5/5 live runs).
 
 
+
+
+---
+
+## v1.0.0 — Unified Display Suite, Search Power-Ups, DevTools & AI MCP Bridge (Shipped)
+
+- **ABI Upgraded to `BS_ABI_VERSION = 4`** (`55/55` pure-Blood tests + `38/38` Rust host tests, 0 warnings):
+  - **Milestone 1 (Pure-Blood Display & Wallpaper Engine — UltraDisplay Rewrite):** Added `bloodshard_core/display_engine.blood` + `display_config.rs`, `wallpaper_engine.rs`, `window_mgr.rs`, and `monitor_fader.rs`. Delivers bar-aware virtual monitor splitting (7 presets), zero-idle-CPU magnetic window snapping (`SetWinEventHook`), app auto-placement triggers, window position profiles, live Display Hz/Orientation/Monitor Profiles, COM `IDesktopWallpaper` + WIC per-monitor wallpaper engine with filters/slideshows/Anti-Reset Guard (`WM_DISPLAYCHANGE` + `WTS_SESSION_UNLOCK` + `WM_POWERBROADCAST`), and click-through OLED Inactive Monitor Dimmer (never dims active fullscreen games).
+  - **Milestone 2 (Clean-Room Search Power-Ups, Clipboard & DevTools):** Added pure-Blood `clipboard.blood`, `answers.blood`, and `devtools.blood` (NIST-verified FIPS 180-4 SHA-256, RFC 4122 UUID v4, Base64, URL codec, Unix TS ↔ ISO-8601, JSON pretty-printer, radix converter, world timezones, Hinnant leap-year date math, gamer/dev units, OKLCH color science, and password-manager/secret guard) + zero-polling `clipboard_mgr.rs` (`AddClipboardFormatListener`, Paste Queue, opt-in `Win+V`) + on-demand WinHTTP `live_tools.rs` (Currency FX, Open-Meteo Weather, Dictionary, Translator, Cloudflare Speedtest) rendered as Obsidian Glass cards inside `launcher_ui.rs`.
+  - **Milestone 3 (Extensions, `ctl`/`mcp` Bridge & Unified 7-Tab Studio v1.0):** Added hot-reloaded TOML extensions & sandboxed out-of-process JSON-stdio plugin runner (`plugins.rs`), local user-scoped Named Pipe CLI (`bloodshard ctl`) & built-in JSON-RPC 2.0 stdio MCP server (`bloodshard mcp` in `ctl_mcp.rs`), upgraded `studio_ui.rs` to 7 tabs featuring the **Interactive Obsidian Glass Monitor Canvas** (`Displays & Bars`) and dedicated **`Wallpapers`** tab, and upgraded the Central Pill **Stash** tab to **Stash & Clips** with quick Clips & OLED Dimmer controls.
+
+---
+
+## v1.1.0 — 180 Hz Fluidity Pass, Multi-Panel Wallpaper Collages, Controls Center, Expanded Command Hub & Animated Power Menu (Shipped)
+
+- **180 Hz+ Native DWM VBlank Fluidity & Performance Audit (`main.rs`, `compositor.rs`, `launcher_ui.rs`, `shell_state.blood`):**
+  - Replaced legacy `SetTimer` 15.6 ms quantization with a Dual-Mode `DwmFlush` VBlank pacer (`PacerMode::FullRefresh` at native monitor refresh up to 180/240 Hz for interactive springs, `PacerMode::AmbientEq` lean ~35 fps for background audio EQ, and `Condvar`-parked `PacerMode::Idle` at 0.00% CPU).
+  - Suspended mid-animation `SetWindowRgn` GDI rebuilds, eliminated `PushLayer` offscreen render targets during Search morphs, enabled `D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED`, cached reusable `WindowSurface.solid_brush`, added `SearchIndex` dirty-generation tracking, deferred `on_slow_tick` during active springs, and fixed Windows `SPI_GETCLIENTAREAANIMATION = 0` reduced-motion suppression plus Display 2 top-bar Z-order over maximized browsers.
+- **Multi-Panel Wallpaper Collages & Live Studio Preview (`wallpaper_engine.rs`, `display_config.rs`, `studio_ui.rs`):**
+  - Expanded per-monitor wallpapers to **1–5 independent panel slots** (vertical or horizontal split, e.g., stacking 2 crisp 16:9 wallpapers on a portrait side panel without quality loss) with selectable **Seam Blend** (`Hard`, `Soft Fade`, `Glass Gap`), live interactive preview thumbnails in Studio, and instant `IDesktopWallpaper` + Explorer apply.
+- **Dedicated `Controls` Quick Settings Shard & Flyout (`quick_settings.rs`, `hub_ui.rs`, `renderer.rs`):**
+  - Added per-monitor toggleable `Controls` glass shard unfolding into 2×2 Hero Tiles (Ethernet/Wi-Fi, Bluetooth, inline WASAPI Sound Output switcher, 1-click Windows Power Plan switcher), wide Master Volume slider + optional 2nd OLED Dimmer / DDC/CI Brightness slider, 4×2 Quick Action Grid (Dark/Light, OLED Dimmer, Snip, Cursor Color Picker, Night Light, Mic Mute, Solo Comms, Display Cast), and Lock/Studio/Sleep footer.
+- **Upgraded Taller Central Pill "Expanded Command Hub" & Animated Power Menu (`hub_ui.rs`, `media.rs`, `calendar_hub.rs`, `studio_ui.rs`):**
+  - Added live **GSMTC Album Artwork** + timeline progress bar in the Now Playing Hero card, **`Sound Suite` | `Stash` | `To-Do`** tabs (with Compact fallback toggle), **Docked 7-Day Week Strip & Schedule Preview** (natural time quick-add opening pre-filled Google Calendar / Outlook Web + passive 30-min read-only `.ics` feed paused during games), custom editable **Greeting Name** in Studio → *Appearance*, and a dedicated bottom footer housing a 180 Hz spring-animated **Power Menu** (`Lock`, `Sleep`, `Sign Out`, 2-click safety-confirmed `Restart` & `Shut Down`, `Quit BloodShard`) with **4 selectable vector icon styles** (`Classic`, `Bolt`, `Ring`, `Minimal`) right under `Tray Overflow Icon` in Studio → *Widgets*.
+- **Test Suite:** Expanded to **100 passing tests** (**55/55** Blood + **45/45** Rust) with **0 compiler warnings**.

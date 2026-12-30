@@ -151,6 +151,7 @@ pub fn LauncherState.compute_morph_rect(
         }
     }
 
+    let t_raw = bloodshard_core.motion.clamp_f64(s.open_spring.position, 0.0, 1.06)
     let t = bloodshard_core.motion.clamp_f64(s.open_spring.position, 0.0, 1.0)
     let alpha = if t <= 0.005 {
         0.0
@@ -160,10 +161,10 @@ pub fn LauncherState.compute_morph_rect(
 
     if anim_mode == 0u8 && s.has_origin_rect {
         let orig = s.origin_rect
-        let mx = bloodshard_core.motion.lerp_f64(orig.x, target.x, t)
-        let my = bloodshard_core.motion.lerp_f64(orig.y, target.y, t)
-        let mw = bloodshard_core.motion.lerp_f64(orig.w, target.w, t)
-        let mh = bloodshard_core.motion.lerp_f64(orig.h, target.h, t)
+        let mx = bloodshard_core.motion.lerp_f64(orig.x, target.x, t_raw)
+        let my = bloodshard_core.motion.lerp_f64(orig.y, target.y, t_raw)
+        let mw = bloodshard_core.motion.lerp_f64(orig.w, target.w, t_raw)
+        let mh = bloodshard_core.motion.lerp_f64(orig.h, target.h, t_raw)
         let safe_w = if mw > 16.0 { mw } else { 16.0 }
         let safe_h = if mh > 16.0 { mh } else { 16.0 }
         let orig_r = if orig.h * 0.5 < 24.0 { orig.h * 0.5 } else { 24.0 }
@@ -176,11 +177,12 @@ pub fn LauncherState.compute_morph_rect(
     }
 
     // CenterPop (mode 1 or fallback when no origin rect is set)
-    let scale = bloodshard_core.motion.lerp_f64(0.92, 1.0, t)
+    let scale = bloodshard_core.motion.lerp_f64(0.78, 1.0, t_raw)
     let sw = target.w * scale
     let sh = target.h * scale
+    let lift_y = (1.0 - t_raw) * 24.0
     let sx = target.center_x() - sw * 0.5
-    let sy = target.center_y() - sh * 0.5
+    let sy = target.center_y() - sh * 0.5 + lift_y
     MorphRectResult {
         rect: bloodshard_core.layout.Rect.new(sx, sy, sw, sh),
         radius: 20.0,
@@ -236,6 +238,7 @@ pub fn LauncherState.set_open(mut s: LauncherState, open: bool) {
     s.open = open
     s.open_spring.set_target(if open { 1.0 } else { 0.0 })
     if open {
+        s.open_spring.impulse(1.4)
         s.selected_index = 0u32
         s.recompute()
     }
@@ -351,6 +354,7 @@ priv fn find_ci_substring(haystack: str, needle: str) -> Option<u64> {
 @derive(Copy, Show)
 priv struct FuzzyMatch {
     matched: bool
+    exact_sub: bool
     score: i32
     mask: u64
 }
@@ -361,10 +365,10 @@ priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
     let qlen = query.len()
     let tlen = text.len()
     if qlen == 0u64 {
-        return FuzzyMatch { matched: true, score: 0i32, mask: 0u64 }
+        return FuzzyMatch { matched: true, exact_sub: true, score: 0i32, mask: 0u64 }
     }
     if qlen > tlen {
-        return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+        return FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
     }
 
     // Fast path: contiguous substring match (handles exact, prefix, and tight phrase matches).
@@ -382,8 +386,9 @@ priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
             score = score + 180i32
         }
         let extra = (tlen - qlen).to_i32()
-        score = score - (extra / 2i32)
-        return FuzzyMatch { matched: true, score, mask }
+        let capped_extra = if extra > 120i32 { 120i32 } else { extra }
+        score = score - (capped_extra / 2i32)
+        return FuzzyMatch { matched: true, exact_sub: true, score, mask }
     }
 
     // General subsequence match preferring word-boundary & consecutive hits.
@@ -423,7 +428,7 @@ priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
         }
 
         if found_idx == 999999u64 {
-            return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+            return FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
         }
 
         mask = mask | bit_for_index(found_idx)
@@ -453,7 +458,7 @@ priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
     }
 
     if qi < qlen {
-        return FuzzyMatch { matched: false, score: 0i32, mask: 0u64 }
+        return FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
     }
 
     let length_pen = ((tlen - qlen) / 2u64).to_i32()
@@ -463,7 +468,78 @@ priv fn fuzzy_match_text(query: str, text: str) -> FuzzyMatch {
         score = 1i32
     }
 
-    FuzzyMatch { matched: true, score, mask }
+    FuzzyMatch { matched: true, exact_sub: false, score, mask }
+}
+
+priv fn has_space(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == 32u8 {
+            return true
+        }
+    }
+    false
+}
+
+/// Word-order-independent multi-token matcher: every space-separated word in `query`
+/// must match either `title` or `subtitle`, combining title highlight bits and rewarding
+/// contiguous word-boundary matches (just like Windows native search / PowerToys Run).
+priv fn fuzzy_match_multi_token(query: str, title: str, subtitle: str) -> FuzzyMatch {
+    let qlen = query.len()
+    let pos = 0u64
+    let token_count = 0i32
+    let total_score = 0i32
+    let title_mask = 0u64
+    let all_exact = true
+
+    while pos < qlen {
+        while pos < qlen && query.byte(pos) == 32u8 {
+            pos = pos + 1u64
+        }
+        if pos >= qlen {
+            break
+        }
+        let start = pos
+        while pos < qlen && query.byte(pos) != 32u8 {
+            pos = pos + 1u64
+        }
+        let tok = query[start..pos]
+        token_count = token_count + 1i32
+
+        let tm = fuzzy_match_text(tok, title)
+        let sm = if !subtitle.is_empty() {
+            fuzzy_match_text(tok, subtitle)
+        } else {
+            FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
+        }
+
+        if tm.matched && (tm.exact_sub || !sm.matched || !sm.exact_sub) {
+            total_score = total_score + tm.score
+            title_mask = title_mask | tm.mask
+            if !tm.exact_sub {
+                all_exact = false
+            }
+        } else if sm.matched {
+            let sub_pts = if sm.exact_sub { (sm.score * 3i32) / 4i32 } else { sm.score / 2i32 }
+            total_score = total_score + sub_pts
+            if !sm.exact_sub {
+                all_exact = false
+            }
+        } else {
+            return FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
+        }
+    }
+
+    if token_count == 0i32 {
+        return FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
+    }
+    let avg = total_score / token_count
+    let bonus = if all_exact { 120i32 } else { 0i32 }
+    FuzzyMatch {
+        matched: true,
+        exact_sub: all_exact,
+        score: avg + bonus,
+        mask: title_mask,
+    }
 }
 
 priv fn category_empty_boost(cat: ItemCategory) -> i32 {
@@ -502,29 +578,59 @@ pub fn LauncherState.recompute(mut s: LauncherState) {
             })
         } else {
             let tm = fuzzy_match_text(trimmed, item.title)
+            let sm = if !item.subtitle.is_empty() {
+                fuzzy_match_text(trimmed, item.subtitle)
+            } else {
+                FuzzyMatch { matched: false, exact_sub: false, score: 0i32, mask: 0u64 }
+            }
+
+            let best_matched = false
+            let best_score = 0i32
+            let best_mask = 0u64
+
             if tm.matched {
                 let boost = (if item.pinned { 65i32 } else { 0i32 }) +
                             (if item.category is .Window { 20i32 } else { 0i32 }) +
                             frec
+                best_matched = true
+                best_score = tm.score + boost
+                best_mask = tm.mask
+            }
+
+            if sm.matched {
+                // Contiguous keyword/subtitle match (e.g. "remove" -> Installed Apps) gets strong
+                // priority so it cleanly outranks weak scattered subsequences in unrelated app titles!
+                let sub_base = if sm.exact_sub { (sm.score * 3i32) / 4i32 } else { sm.score / 2i32 }
+                let sub_score = sub_base + (if item.pinned { 45i32 } else { 0i32 }) + (frec / 2i32)
+                let final_sub = if sub_score > 0i32 { sub_score } else { 1i32 }
+                if !best_matched || final_sub > best_score {
+                    best_matched = true
+                    best_score = final_sub
+                    if !tm.matched {
+                        best_mask = 0u64
+                    }
+                }
+            }
+
+            // Multi-word order-independent fallback (e.g. "apps remove", "change wallpaper", "revo unin")
+            if !best_matched && has_space(trimmed) {
+                let mt = fuzzy_match_multi_token(trimmed, item.title, item.subtitle)
+                if mt.matched {
+                    let boost = (if item.pinned { 55i32 } else { 0i32 }) + (frec / 2i32)
+                    best_matched = true
+                    best_score = mt.score + boost
+                    best_mask = mt.mask
+                }
+            }
+
+            if best_matched {
                 hits.push(LauncherHit {
                     item_id: item.id,
-                    score: tm.score + boost,
+                    score: best_score,
                     category: cat_u32,
                     pinned: item.pinned,
-                    title_match_mask: tm.mask,
+                    title_match_mask: best_mask,
                 })
-            } else if !item.subtitle.is_empty() {
-                let sm = fuzzy_match_text(trimmed, item.subtitle)
-                if sm.matched {
-                    let sub_score = (sm.score / 2i32) + (if item.pinned { 40i32 } else { 0i32 }) + (frec / 2i32)
-                    hits.push(LauncherHit {
-                        item_id: item.id,
-                        score: if sub_score > 0i32 { sub_score } else { 1i32 },
-                        category: cat_u32,
-                        pinned: item.pinned,
-                        title_match_mask: 0u64,
-                    })
-                }
             }
         }
     }

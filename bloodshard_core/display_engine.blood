@@ -1,0 +1,412 @@
+namespace bloodshard_core.display_engine
+
+/// Flat pixel-coordinate rectangle used for monitor work areas, virtual split zones,
+/// magnetic window snapping, and wallpaper draw geometry.
+@derive(Copy, Eq, Show)
+pub struct PixelRect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+
+pub fn PixelRect.new(left: i32, top: i32, right: i32, bottom: i32) -> PixelRect {
+    PixelRect { left, top, right, bottom }
+}
+
+pub fn PixelRect.width(r: PixelRect) -> i32 {
+    let w = r.right - r.left
+    if w > 0i32 { w } else { 0i32 }
+}
+
+pub fn PixelRect.height(r: PixelRect) -> i32 {
+    let h = r.bottom - r.top
+    if h > 0i32 { h } else { 0i32 }
+}
+
+pub fn PixelRect.center_x(r: PixelRect) -> i32 {
+    r.left + (r.width() / 2i32)
+}
+
+pub fn PixelRect.center_y(r: PixelRect) -> i32 {
+    r.top + (r.height() / 2i32)
+}
+
+/// Virtual monitor split presets (rewritten in pure Blood from UltraDisplayConfigurator).
+/// Codes match C ABI v4:
+/// 0 = None, 1 = Vertical50_50, 2 = Vertical70_30, 3 = Vertical3Col,
+/// 4 = Ultrawide25_50_25, 5 = HorizontalTopBottom, 6 = Quad2x2.
+pub const SPLIT_NONE: u32 = 0u32
+pub const SPLIT_VERT_50_50: u32 = 1u32
+pub const SPLIT_VERT_70_30: u32 = 2u32
+pub const SPLIT_VERT_3_COL: u32 = 3u32
+pub const SPLIT_ULTRAWIDE_25_50_25: u32 = 4u32
+pub const SPLIT_HORIZ_TOP_BOTTOM: u32 = 5u32
+pub const SPLIT_QUAD_2X2: u32 = 6u32
+
+/// Bar screen edges: 0 = Bottom, 1 = Top, 2 = Left, 3 = Right, 255 = None.
+pub const EDGE_BOTTOM: u32 = 0u32
+pub const EDGE_TOP: u32 = 1u32
+pub const EDGE_LEFT: u32 = 2u32
+pub const EDGE_RIGHT: u32 = 3u32
+
+/// Wallpaper fit modes: 0 = Fill, 1 = Fit, 2 = Stretch, 3 = Center, 4 = Tile, 5 = Span.
+pub const WP_FIT_FILL: u32 = 0u32
+pub const WP_FIT_FIT: u32 = 1u32
+pub const WP_FIT_STRETCH: u32 = 2u32
+pub const WP_FIT_CENTER: u32 = 3u32
+pub const WP_FIT_TILE: u32 = 4u32
+pub const WP_FIT_SPAN: u32 = 5u32
+
+/// Result of magnetic window snap calculation.
+@derive(Copy, Eq, Show)
+pub struct SnapResult {
+    pub rect: PixelRect
+    pub snapped_x: bool
+    pub snapped_y: bool
+}
+
+priv fn abs_i32(v: i32) -> i32 {
+    if v < 0i32 { -v } else { v }
+}
+
+priv fn max_i32(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
+priv fn min_i32(a: i32, b: i32) -> i32 {
+    if a < b { a } else { b }
+}
+
+/// Deducts BloodShard's floating bar inset from the monitor work rectangle so virtual split
+/// zones and snapped windows NEVER get covered by BloodShard's glass bar on any edge!
+pub fn apply_bar_clearance(work: PixelRect, bar_edge: u32, bar_inset_px: i32) -> PixelRect {
+    let inset = if bar_inset_px > 0i32 { bar_inset_px } else { 0i32 }
+    if inset == 0i32 {
+        return work
+    }
+    let w = work.width()
+    let h = work.height()
+    if bar_edge == EDGE_BOTTOM {
+        let safe_b = max_i32(work.top + 120i32, work.bottom - min_i32(inset, h / 3i32))
+        PixelRect.new(work.left, work.top, work.right, safe_b)
+    } else if bar_edge == EDGE_TOP {
+        let safe_t = min_i32(work.bottom - 120i32, work.top + min_i32(inset, h / 3i32))
+        PixelRect.new(work.left, safe_t, work.right, work.bottom)
+    } else if bar_edge == EDGE_LEFT {
+        let safe_l = min_i32(work.right - 160i32, work.left + min_i32(inset, w / 3i32))
+        PixelRect.new(safe_l, work.top, work.right, work.bottom)
+    } else if bar_edge == EDGE_RIGHT {
+        let safe_r = max_i32(work.left + 160i32, work.right - min_i32(inset, w / 3i32))
+        PixelRect.new(work.left, work.top, safe_r, work.bottom)
+    } else {
+        work
+    }
+}
+
+/// Computes all bar-safe virtual monitor split zones for `preset` with `padding_px` gaps.
+pub fn compute_virtual_zones(
+    work: PixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+) -> Vec<PixelRect> {
+    let safe = apply_bar_clearance(work, bar_edge, bar_inset_px)
+    let pad = if padding_px < 0i32 {
+        0i32
+    } else if padding_px > 48i32 {
+        48i32
+    } else {
+        padding_px
+    }
+    let half_pad = pad / 2i32
+    let l = safe.left + pad
+    let t = safe.top + pad
+    let r = max_i32(l + 100i32, safe.right - pad)
+    let b = max_i32(t + 100i32, safe.bottom - pad)
+    let w = r - l
+    let h = b - t
+
+    let zones: Vec<PixelRect> = []
+    if preset == SPLIT_VERT_50_50 {
+        let mid_x = l + (w / 2i32)
+        zones.push(PixelRect.new(l, t, mid_x - half_pad, b))
+        zones.push(PixelRect.new(mid_x + half_pad, t, r, b))
+    } else if preset == SPLIT_VERT_70_30 {
+        let split_x = l + ((w * 7i32) / 10i32)
+        zones.push(PixelRect.new(l, t, split_x - half_pad, b))
+        zones.push(PixelRect.new(split_x + half_pad, t, r, b))
+    } else if preset == SPLIT_VERT_3_COL {
+        let x1 = l + (w / 3i32)
+        let x2 = l + ((w * 2i32) / 3i32)
+        zones.push(PixelRect.new(l, t, x1 - half_pad, b))
+        zones.push(PixelRect.new(x1 + half_pad, t, x2 - half_pad, b))
+        zones.push(PixelRect.new(x2 + half_pad, t, r, b))
+    } else if preset == SPLIT_ULTRAWIDE_25_50_25 {
+        let x1 = l + (w / 4i32)
+        let x2 = l + ((w * 3i32) / 4i32)
+        zones.push(PixelRect.new(l, t, x1 - half_pad, b))
+        zones.push(PixelRect.new(x1 + half_pad, t, x2 - half_pad, b))
+        zones.push(PixelRect.new(x2 + half_pad, t, r, b))
+    } else if preset == SPLIT_HORIZ_TOP_BOTTOM {
+        let mid_y = t + (h / 2i32)
+        zones.push(PixelRect.new(l, t, r, mid_y - half_pad))
+        zones.push(PixelRect.new(l, mid_y + half_pad, r, b))
+    } else if preset == SPLIT_QUAD_2X2 {
+        let mid_x = l + (w / 2i32)
+        let mid_y = t + (h / 2i32)
+        zones.push(PixelRect.new(l, t, mid_x - half_pad, mid_y - half_pad))
+        zones.push(PixelRect.new(mid_x + half_pad, t, r, mid_y - half_pad))
+        zones.push(PixelRect.new(l, mid_y + half_pad, mid_x - half_pad, b))
+        zones.push(PixelRect.new(mid_x + half_pad, mid_y + half_pad, r, b))
+    } else {
+        zones.push(PixelRect.new(l, t, r, b))
+    }
+    zones
+}
+
+/// Magnetic window snap solver: snaps a dragged window's visible DWM bounds flush against
+/// monitor edges, BloodShard's glass bar edge, and virtual split zone boundaries within `snap_dist_px`.
+pub fn solve_window_snap(
+    win: PixelRect,
+    work: PixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+    snap_dist_px: i32,
+    snap_monitor_edges: bool,
+    snap_virtual_splits: bool,
+) -> SnapResult {
+    let thresh = if snap_dist_px < 2i32 { 2i32 } else if snap_dist_px > 64i32 { 64i32 } else { snap_dist_px }
+    let w = win.width()
+    let h = win.height()
+    if w <= 0i32 || h <= 0i32 {
+        return SnapResult { rect: win, snapped_x: false, snapped_y: false }
+    }
+
+    let safe = apply_bar_clearance(work, bar_edge, bar_inset_px)
+    let x_targets: Vec<i32> = []
+    let y_targets: Vec<i32> = []
+
+    if snap_monitor_edges {
+        x_targets.push(safe.left)
+        x_targets.push(safe.right)
+        y_targets.push(safe.top)
+        y_targets.push(safe.bottom)
+    }
+
+    if snap_virtual_splits && preset != SPLIT_NONE {
+        let zones = compute_virtual_zones(work, bar_edge, bar_inset_px, preset, padding_px)
+        for z in zones {
+            x_targets.push(z.left)
+            x_targets.push(z.right)
+            y_targets.push(z.top)
+            y_targets.push(z.bottom)
+        }
+    }
+
+    let best_dx = 0i32
+    let best_dx_abs = thresh + 1i32
+    let snapped_x = false
+    for tx in x_targets {
+        let d_left = tx - win.left
+        let a_left = abs_i32(d_left)
+        if a_left <= thresh && a_left < best_dx_abs {
+            best_dx_abs = a_left
+            best_dx = d_left
+            snapped_x = true
+        }
+        let d_right = tx - win.right
+        let a_right = abs_i32(d_right)
+        if a_right <= thresh && a_right < best_dx_abs {
+            best_dx_abs = a_right
+            best_dx = d_right
+            snapped_x = true
+        }
+    }
+
+    let best_dy = 0i32
+    let best_dy_abs = thresh + 1i32
+    let snapped_y = false
+    for ty in y_targets {
+        let d_top = ty - win.top
+        let a_top = abs_i32(d_top)
+        if a_top <= thresh && a_top < best_dy_abs {
+            best_dy_abs = a_top
+            best_dy = d_top
+            snapped_y = true
+        }
+        let d_bot = ty - win.bottom
+        let a_bot = abs_i32(d_bot)
+        if a_bot <= thresh && a_bot < best_dy_abs {
+            best_dy_abs = a_bot
+            best_dy = d_bot
+            snapped_y = true
+        }
+    }
+
+    let nl = win.left + best_dx
+    let nt = win.top + best_dy
+    SnapResult {
+        rect: PixelRect.new(nl, nt, nl + w, nt + h),
+        snapped_x,
+        snapped_y,
+    }
+}
+
+/// Cycles an active window cleanly to the previous (`direction < 0`) or next (`direction >= 0`)
+/// virtual split zone on its monitor (defaults to 50/50 vertical or Top/Bottom for portrait if preset is None).
+pub fn cycle_window_zone(
+    win: PixelRect,
+    work: PixelRect,
+    bar_edge: u32,
+    bar_inset_px: i32,
+    preset: u32,
+    padding_px: i32,
+    direction: i32,
+) -> PixelRect {
+    let eff_preset = if preset != SPLIT_NONE {
+        preset
+    } else if work.height() > work.width() {
+        SPLIT_HORIZ_TOP_BOTTOM
+    } else {
+        SPLIT_VERT_50_50
+    }
+    let zones = compute_virtual_zones(work, bar_edge, bar_inset_px, eff_preset, padding_px)
+    let n = zones.len()
+    if n == 0u64 {
+        return apply_bar_clearance(work, bar_edge, bar_inset_px)
+    }
+
+    // Check if the window already roughly occupies one of the zones
+    let cur_idx: i64 = -1i64
+    let best_dist: i64 = 9999999i64
+    let wcx = win.center_x()
+    let wcy = win.center_y()
+    for i in 0..n {
+        let z = zones[i]
+        let edge_err = abs_i32(win.left - z.left) + abs_i32(win.top - z.top) + abs_i32(win.right - z.right) + abs_i32(win.bottom - z.bottom)
+        if edge_err < 60i32 {
+            cur_idx = i.to_i64()
+            break
+        }
+        let d = abs_i32(wcx - z.center_x()).to_i64() + abs_i32(wcy - z.center_y()).to_i64()
+        if d < best_dist {
+            best_dist = d
+            cur_idx = i.to_i64()
+        }
+    }
+
+    let ni = n.to_i64()
+    let target_idx = if cur_idx < 0i64 {
+        if direction < 0i32 { 0i64 } else { ni - 1i64 }
+    } else if direction < 0i32 {
+        (cur_idx + ni - 1i64) % ni
+    } else {
+        (cur_idx + 1i64) % ni
+    }
+    zones[target_idx.to_u64()]
+}
+
+/// Computes the exact target draw rectangle `(left, top, right, bottom)` for rendering a
+/// wallpaper source `(src_w, src_h)` onto a monitor `(dst_w, dst_h)` with fit mode, scale %,
+/// and bezel X/Y offsets — supporting mixed portrait + landscape monitors cleanly!
+pub fn compute_wallpaper_draw_rect(
+    src_w: i32,
+    src_h: i32,
+    dst_w: i32,
+    dst_h: i32,
+    fit_mode: u32,
+    scale_pct: i32,
+    bezel_x: i32,
+    bezel_y: i32,
+) -> PixelRect {
+    if src_w <= 0i32 || src_h <= 0i32 || dst_w <= 0i32 || dst_h <= 0i32 {
+        return PixelRect.new(0i32, 0i32, max_i32(1i32, dst_w), max_i32(1i32, dst_h))
+    }
+
+    let clamped_pct = if scale_pct < 25i32 { 25i32 } else if scale_pct > 300i32 { 300i32 } else { scale_pct }
+    let scale_mul = clamped_pct.to_f64() / 100.0
+    let sw = src_w.to_f64()
+    let sh = src_h.to_f64()
+    let dw = dst_w.to_f64()
+    let dh = dst_h.to_f64()
+
+    let out_w = dw
+    let out_h = dh
+
+    if fit_mode == WP_FIT_STRETCH {
+        out_w = dw * scale_mul
+        out_h = dh * scale_mul
+    } else if fit_mode == WP_FIT_FIT {
+        let rx = dw / sw
+        let ry = dh / sh
+        let r = if rx < ry { rx } else { ry }
+        out_w = sw * r * scale_mul
+        out_h = sh * r * scale_mul
+    } else if fit_mode == WP_FIT_CENTER || fit_mode == WP_FIT_TILE {
+        out_w = sw * scale_mul
+        out_h = sh * scale_mul
+    } else {
+        // Fill / Span: cover entire monitor preserving aspect ratio
+        let rx = dw / sw
+        let ry = dh / sh
+        let r = if rx > ry { rx } else { ry }
+        out_w = sw * r * scale_mul
+        out_h = sh * r * scale_mul
+    }
+
+    let rw = max_i32(1i32, (out_w + 0.5).to_i32())
+    let rh = max_i32(1i32, (out_h + 0.5).to_i32())
+    let left = ((dst_w - rw) / 2i32) + bezel_x
+    let top = ((dst_h - rh) / 2i32) + bezel_y
+    PixelRect.new(left, top, left + rw, top + rh)
+}
+
+priv fn to_lower_b(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn contains_ci(haystack: str, needle: str) -> bool {
+    let hlen = haystack.len()
+    let nlen = needle.len()
+    if nlen == 0u64 {
+        return true
+    }
+    if nlen > hlen {
+        return false
+    }
+    let lim = hlen - nlen
+    for i in 0..=lim {
+        let ok = for j in 0..nlen {
+            if to_lower_b(haystack.byte(i + j)) != to_lower_b(needle.byte(j)) {
+                break false
+            }
+        } else {
+            true
+        }
+        if ok {
+            return true
+        }
+    }
+    false
+}
+
+/// Evaluates whether an open/focused window matches a user's auto-placement trigger rule.
+pub fn match_window_trigger(
+    proc_filter: str,
+    title_filter: str,
+    actual_proc: str,
+    actual_title: str,
+) -> bool {
+    let pf = proc_filter.trim()
+    let tf = title_filter.trim()
+    if pf.is_empty() && tf.is_empty() {
+        return false
+    }
+    let proc_ok = if pf.is_empty() { true } else { contains_ci(actual_proc, pf) }
+    let title_ok = if tf.is_empty() { true } else { contains_ci(actual_title, tf) }
+    proc_ok && title_ok
+}

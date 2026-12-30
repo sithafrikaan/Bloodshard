@@ -1,13 +1,20 @@
 use crate::ai_limits::AiLimitsData;
 use crate::apps::AppEntry;
 use crate::audio::AudioSnapshot;
+use crate::calendar_hub::{CalDate, CalendarAndTodoHub};
 use crate::compositor::{BackdropRegion, GraphicsCore, TextFormats, WindowSurface};
 use crate::config::{
-    BarPosition, HostConfig, BTN_STYLE_CAPSULE, BTN_STYLE_SHARP, TRAY_ICON_DOTS, TRAY_ICON_GRID,
-    TRAY_ICON_MINIMAL,
+    BarPosition, HostConfig, BTN_STYLE_CAPSULE, BTN_STYLE_SHARP, CONTROLS_SLIDER2_OFF,
+    TRAY_ICON_DOTS, TRAY_ICON_GRID, TRAY_ICON_MINIMAL,
 };
 use crate::core_abi::*;
+use crate::hub_ui::{
+    compute_controls_popover_rect, draw_controls_flyout, draw_controls_shard_contents,
+    draw_expanded_command_hub, ControlsHitAction, ControlsSliderHit, PillInputFocus,
+    PowerMenuAction, BS_SHARD_CONTROLS,
+};
 use crate::media::MediaState;
+use crate::quick_settings::QuickSettingsSnapshot;
 use crate::stash_bridge::{PillAlert, PillAlertKind, StashEntry};
 use crate::telemetry::{PerfHistory, RigTelemetry, TopResourceApp};
 use crate::tray::{TrayIconEntry, TrayPlacement};
@@ -21,11 +28,12 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory, ID2D1Factory1, ID2D1RenderTarget,
-    ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_DASH, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_LINEAR,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_MEASURING_MODE_NATURAL};
 
@@ -34,6 +42,7 @@ pub enum HomePanelTab {
     SoundSuite = 0,
     Stash = 1,
     Calendar = 2,
+    Todo = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,9 +88,11 @@ pub struct FrameContext<'a> {
     pub perf_history: &'a PerfHistory,
     pub top_apps: &'a [TopResourceApp],
     pub perf_popover_open: bool,
+    pub perf_pop_t: f32,
     pub perf_tab: PerfTab,
     pub tray_entries: &'a [TrayIconEntry],
     pub tray_popover_open: bool,
+    pub tray_pop_t: f32,
     pub tray_customize_mode: bool,
     pub tray_customize_scroll: usize,
     pub ai_data: &'a AiLimitsData,
@@ -95,6 +106,22 @@ pub struct FrameContext<'a> {
     pub active_alert: Option<&'a PillAlert>,
     pub alert_copied_flash: bool,
     pub ai_popover_open: bool,
+    pub ai_pop_t: f32,
+    pub show_controls_shard: bool,
+    pub controls_popover_open: bool,
+    pub controls_pop_t: f32,
+    pub controls_audio_list_open: bool,
+    pub quick_settings: &'a QuickSettingsSnapshot,
+    pub oled_dimmer_enabled: bool,
+    pub oled_dimmer_opacity_pct: u8,
+    pub calendar_hub: &'a CalendarAndTodoHub,
+    pub cal_week_offset: i32,
+    pub cal_selected_date: CalDate,
+    pub pill_input_focus: PillInputFocus,
+    pub pill_input_text: &'a str,
+    pub power_menu_open: bool,
+    pub power_menu_t: f32,
+    pub power_confirm: Option<PowerMenuAction>,
     pub home_tab: HomePanelTab,
     pub stash_items: &'a [StashEntry],
     pub local_date: (u16, u16, u16, u16), // (year, month 1..12, day 1..31, dow 0=Sun..6=Sat)
@@ -127,6 +154,21 @@ pub enum HomeHitAction {
     OpenStashItem(PathBuf),
     ClearStash,
     OpenStashFolder,
+    OpenClipboardSearch,
+    ToggleOledDimmer,
+    ToggleTodo(u64),
+    DeleteTodo(u64),
+    FocusTodoInput,
+    SubmitTodoInput,
+    CalWeekStep(i32),
+    CalJumpToday,
+    CalSelectDate(CalDate),
+    CalSyncNow,
+    CalDeleteLocalEvent(u64),
+    FocusCalendarInput,
+    SubmitCalendarInput,
+    TogglePowerMenu,
+    PowerAction(PowerMenuAction),
 }
 
 #[derive(Debug, Clone)]
@@ -151,11 +193,17 @@ pub enum AiPopoverAction {
 
 #[derive(Debug, Clone, Default)]
 pub struct BarHitMap {
+    /// Horizontal DIP shift applied to the 6 core shards when centering the Controls shard.
+    /// Add this to client `x` before calling `bar.core.hit_test` / `on_pointer_*` so cursor
+    /// hover and clicks align to 0.00px!
+    pub core_shift_x: f32,
     pub shard_rects: Vec<(u32, BsRect)>,
     pub dock_app_hits: Vec<(BsRect, u32)>,
     pub home_panel_rect: Option<BsRect>,
     pub home_buttons: Vec<(BsRect, HomeHitAction)>,
     pub home_sliders: Vec<SliderHit>,
+    pub power_menu_rect: Option<BsRect>,
+    pub power_menu_buttons: Vec<(BsRect, HomeHitAction)>,
     pub stash_drag_rows: Vec<(BsRect, PathBuf)>,
     pub pill_mic_rect: Option<BsRect>,
     pub alert_banner_rect: Option<BsRect>,
@@ -170,6 +218,9 @@ pub struct BarHitMap {
     pub tray_icon_hits: Vec<TrayIconHit>,
     pub tray_popover_rect: Option<BsRect>,
     pub tray_popover_buttons: Vec<(BsRect, TrayPopoverAction)>,
+    pub controls_popover_rect: Option<BsRect>,
+    pub controls_buttons: Vec<(BsRect, ControlsHitAction)>,
+    pub controls_sliders: Vec<ControlsSliderHit>,
     pub edit_toolbar_rect: Option<BsRect>,
     pub edit_buttons: Vec<(BsRect, EditToolbarAction)>,
 }
@@ -212,11 +263,18 @@ pub fn compute_home_suite_rect(
     bounds: &BsSurfaceBounds,
     pill: &BsPillRender,
     pos: BarPosition,
+    expanded_hub: bool,
+    show_calendar: bool,
 ) -> BsRect {
     let open_t = pill.open_t.clamp(0.0, 1.0);
+    let (ideal_w, ideal_h) = if expanded_hub {
+        (464.0f32, if show_calendar { 554.0f32 } else { 412.0f32 })
+    } else {
+        (480.0f32, 262.0f32)
+    };
     if pos.is_vertical() {
-        let target_w = 468.0f32.min((bounds.surface_width - pill.pill_rect.w - 28.0).max(340.0));
-        let target_h = 264.0f32.min((bounds.surface_height - 16.0).max(200.0));
+        let target_w = ideal_w.min((bounds.surface_width - pill.pill_rect.w - 28.0).max(340.0));
+        let target_h = ideal_h.min((bounds.surface_height - 16.0).max(200.0));
         let w = pill.pill_rect.w + (target_w - pill.pill_rect.w) * open_t;
         let h = pill.pill_rect.h + (target_h - pill.pill_rect.h) * open_t;
         let gap = 10.0 * open_t;
@@ -235,8 +293,8 @@ pub fn compute_home_suite_rect(
             radius: 20.0,
         };
     }
-    let target_w = 480.0f32.min((bounds.surface_width - 16.0).max(360.0));
-    let target_h = 262.0f32.min((bounds.surface_height - bounds.bar_height - 20.0).max(200.0));
+    let target_w = ideal_w.min((bounds.surface_width - 16.0).max(360.0));
+    let target_h = ideal_h.min((bounds.surface_height - bounds.bar_height - 20.0).max(200.0));
     let w = pill.pill_rect.w + (target_w - pill.pill_rect.w) * open_t;
     let h = 42.0 + (target_h - 42.0) * open_t;
     let cx = pill.pill_rect.x + pill.pill_rect.w * 0.5;
@@ -273,30 +331,38 @@ fn place_popover_relative(
     h: f32,
     pos: BarPosition,
     radius: f32,
+    open_t: f32,
 ) -> BsRect {
-    let gap = 10.0;
+    let t = open_t.clamp(0.0, 1.0);
+    let gap = 10.0 * t;
     if pos.is_vertical() {
-        let w = w.min((bounds.surface_width - anchor.w - 28.0).max(176.0));
-        let h = h.min((bounds.surface_height - 16.0).max(104.0));
+        let max_w = w.min((bounds.surface_width - anchor.w - 28.0).max(176.0));
+        let max_h = h.min((bounds.surface_height - 16.0).max(104.0));
+        let cur_w = anchor.w.min(max_w) + (max_w - anchor.w.min(max_w)) * t;
+        let cur_h = anchor.h.min(max_h) + (max_h - anchor.h.min(max_h)) * t;
         let x = match pos {
             BarPosition::Left => (anchor.x + anchor.w + gap)
-                .min((bounds.surface_width - w - 6.0).max(6.0)),
-            _ => (anchor.x - gap - w).max(6.0),
+                .min((bounds.surface_width - cur_w - 6.0).max(6.0)),
+            _ => (anchor.x - gap - cur_w).max(6.0),
         };
         let cy = anchor.y + anchor.h * 0.5;
-        let y = (cy - h * 0.5).clamp(8.0, (bounds.surface_height - h - 8.0).max(8.0));
-        return BsRect { x, y, w, h, radius };
+        let y = (cy - cur_h * 0.5).clamp(8.0, (bounds.surface_height - cur_h - 8.0).max(8.0));
+        return BsRect { x, y, w: cur_w, h: cur_h, radius };
     }
-    let w = w.min((bounds.surface_width - 16.0).max(176.0));
-    let h = h.min((bounds.surface_height - bounds.bar_height - 16.0).max(104.0));
+    let max_w = w.min((bounds.surface_width - 16.0).max(176.0));
+    let max_h = h.min((bounds.surface_height - bounds.bar_height - 16.0).max(104.0));
+    let start_w = anchor.w.clamp(48.0, max_w);
+    let start_h = 38.0f32.min(max_h);
+    let cur_w = start_w + (max_w - start_w) * t;
+    let cur_h = start_h + (max_h - start_h) * t;
     let cx = anchor.x + anchor.w * 0.5;
-    let x = (cx - w * 0.5).clamp(10.0, (bounds.surface_width - w - 10.0).max(10.0));
+    let x = (cx - cur_w * 0.5).clamp(10.0, (bounds.surface_width - cur_w - 10.0).max(10.0));
     let y = match pos {
         BarPosition::Top => (anchor.y + anchor.h + gap)
-            .min((bounds.surface_height - h - 6.0).max(6.0)),
-        _ => (anchor.y - gap - h).max(8.0),
+            .min((bounds.surface_height - cur_h - 6.0).max(6.0)),
+        _ => (anchor.y - gap - cur_h).max(8.0),
     };
-    BsRect { x, y, w, h, radius }
+    BsRect { x, y, w: cur_w, h: cur_h, radius }
 }
 
 pub fn compute_tray_popover_rect(
@@ -305,6 +371,7 @@ pub fn compute_tray_popover_rect(
     item_count: usize,
     customize_mode: bool,
     pos: BarPosition,
+    open_t: f32,
 ) -> BsRect {
     let (w, h) = if customize_mode {
         let rows = item_count.clamp(1, TRAY_CUSTOMIZE_VISIBLE_ROWS) as f32;
@@ -321,23 +388,25 @@ pub fn compute_tray_popover_rect(
         let h_calc = 58.0 + rows * tile_h + (rows - 1.0).max(0.0) * gap;
         (w_calc, h_calc.min(244.0))
     };
-    place_popover_relative(bounds, tray_rect, w, h, pos, 16.0)
+    place_popover_relative(bounds, tray_rect, w, h, pos, 16.0, open_t)
 }
 
 pub fn compute_perf_popover_rect(
     bounds: &BsSurfaceBounds,
     telem_rect: &BsRect,
     pos: BarPosition,
+    open_t: f32,
 ) -> BsRect {
-    place_popover_relative(bounds, telem_rect, 376.0, 258.0, pos, 18.0)
+    place_popover_relative(bounds, telem_rect, 376.0, 258.0, pos, 18.0, open_t)
 }
 
 pub fn compute_ai_popover_rect(
     bounds: &BsSurfaceBounds,
     ai_rect: &BsRect,
     pos: BarPosition,
+    open_t: f32,
 ) -> BsRect {
-    place_popover_relative(bounds, ai_rect, 264.0, 162.0, pos, 18.0)
+    place_popover_relative(bounds, ai_rect, 264.0, 162.0, pos, 18.0, open_t)
 }
 
 pub fn compute_alert_banner_rect(
@@ -352,7 +421,7 @@ pub fn compute_alert_banner_rect(
     let t = expand_t.clamp(0.0, 1.0);
     let w = 180.0 + (target_w - 180.0) * t;
     let h = 28.0 + (target_h - 28.0) * t;
-    place_popover_relative(bounds, pill_rect, w, h, pos, 16.0)
+    place_popover_relative(bounds, pill_rect, w, h, pos, 16.0, 1.0)
 }
 
 pub fn compute_edit_toolbar_rect(bounds: &BsSurfaceBounds, pos: BarPosition) -> BsRect {
@@ -420,11 +489,34 @@ pub fn render_frame(
 
     let alert_thumb_bmp = fctx.active_alert.and_then(|al| {
         if al.thumb_w > 0 && al.thumb_h > 0 && !al.thumb_pbgra.is_empty() {
-            surface.create_pbgra_bitmap(al.thumb_w, al.thumb_h, &al.thumb_pbgra)
+            let key = (al.thumb_pbgra.as_ptr() as u64)
+                ^ ((al.thumb_w as u64) << 32)
+                ^ (al.thumb_h as u64);
+            surface.get_or_create_alert_thumb(key, al.thumb_w, al.thumb_h, &al.thumb_pbgra)
         } else {
             None
         }
     });
+
+    let media_art_bmp = surface.get_or_create_media_art(
+        fctx.media.art_rev,
+        fctx.media.art_w,
+        fctx.media.art_h,
+        &fctx.media.art_pbgra,
+    );
+
+    let mut shard_controls = BsShardRender {
+        rect: BsRect::default(),
+        fill: palette.glass_fill,
+        border: palette.glass_border,
+        opacity: 1.0,
+        elevation: 0.65,
+        hover_t: 0.0,
+        visible: u8::from(fctx.show_controls_shard),
+        hovered: 0,
+        active: u8::from(fctx.controls_popover_open),
+        _pad0: 0,
+    };
 
     let mut hit_map = BarHitMap::default();
 
@@ -480,8 +572,9 @@ pub fn render_frame(
         } else {
             0.0
         };
+        let h_controls = if fctx.show_controls_shard { 72.0 } else { 0.0 };
 
-        let heights = [h_search, h_apps, h_pill, h_telem, h_tray, h_ai];
+        let heights = [h_search, h_apps, h_pill, h_telem, h_tray, h_ai, h_controls];
         let active_cnt = heights.iter().filter(|&&h| h > 0.0).count();
         let total_h: f32 =
             heights.iter().sum::<f32>() + (active_cnt.saturating_sub(1) as f32) * gap;
@@ -516,6 +609,7 @@ pub fn render_frame(
         place(&mut shard_telem, h_telem, &mut cur_y);
         place(&mut shard_tray, h_tray, &mut cur_y);
         place(&mut shard_ai, h_ai, &mut cur_y);
+        place(&mut shard_controls, h_controls, &mut cur_y);
         pill.pill_rect = shard_pill.rect;
 
         // Recompute vertical app dock slots so hover previews & clicks match exact pixel positions
@@ -540,6 +634,101 @@ pub fn render_frame(
                 item.hover_t = if hov { 1.0 } else { 0.0 };
             }
         }
+    } else if fctx.show_controls_shard {
+        // Horizontal bars: place the dedicated Controls shard cleanly to the right of the rightmost
+        // visible shard and gently re-center the row so the entire floating glass bar stays balanced!
+        let ctrl_w = (94.0 * fctx.cfg.bar_scale).clamp(76.0, 124.0);
+        let gap = fctx.cfg.shard_spacing.clamp(4.0, 24.0);
+        let mut ref_right = 0.0f32;
+        let mut ref_y = 0.0f32;
+        let mut ref_h = (52.0 * fctx.cfg.bar_scale).clamp(38.0, 76.0);
+        let mut ref_rad = fctx.cfg.corner_radius;
+        let mut any_other = false;
+        for (sid, sh) in [
+            (BS_SHARD_SEARCH, &shard_search),
+            (BS_SHARD_APPS, &shard_apps),
+            (BS_SHARD_PILL, &shard_pill),
+            (BS_SHARD_TELEMETRY, &shard_telem),
+            (BS_SHARD_TRAY, &shard_tray),
+            (BS_SHARD_AI, &shard_ai),
+        ] {
+            let extra_vis = if sid == BS_SHARD_AI { ai.visible != 0 } else { true };
+            if sh.visible != 0 && extra_vis && sh.rect.w > 2.0 {
+                ref_right = ref_right.max(sh.rect.x + sh.rect.w);
+                ref_y = sh.rect.y;
+                ref_h = sh.rect.h;
+                ref_rad = sh.rect.radius;
+                any_other = true;
+            }
+        }
+        let cx = if any_other {
+            let shift = if fctx.edit_state.active == 0 && fctx.shard_overrides.is_empty() {
+                let half = (ctrl_w + gap) * 0.5;
+                // Only shift if all shards still stay safely inside bounds
+                let min_x = [
+                    &shard_search,
+                    &shard_apps,
+                    &shard_pill,
+                    &shard_telem,
+                    &shard_tray,
+                    &shard_ai,
+                ]
+                .iter()
+                .filter(|s| s.visible != 0 && s.rect.w > 2.0)
+                .map(|s| s.rect.x)
+                .fold(f32::MAX, f32::min);
+                if min_x - half >= 8.0 {
+                    half
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            if shift > 0.1 {
+                hit_map.core_shift_x = shift;
+                for sh in [
+                    &mut shard_search,
+                    &mut shard_apps,
+                    &mut shard_pill,
+                    &mut shard_telem,
+                    &mut shard_tray,
+                    &mut shard_ai,
+                ] {
+                    if sh.visible != 0 && sh.rect.w > 2.0 {
+                        sh.rect.x -= shift;
+                    }
+                }
+                pill.pill_rect.x -= shift;
+                for (item, _) in &mut app_renders {
+                    item.rect.x -= shift;
+                }
+                ref_right -= shift;
+            }
+            (ref_right + gap).min((bounds.surface_width - ctrl_w - 8.0).max(8.0))
+        } else {
+            ((bounds.surface_width - ctrl_w) * 0.5).max(8.0)
+        };
+        let cy = if any_other {
+            ref_y
+        } else if matches!(fctx.bar_position, BarPosition::Top) {
+            fctx.cfg.edge_margin
+        } else {
+            (bounds.surface_height - fctx.cfg.edge_margin - ref_h).max(8.0)
+        };
+        let cr = BsRect {
+            x: cx,
+            y: cy,
+            w: ctrl_w,
+            h: ref_h,
+            radius: ref_rad,
+        };
+        shard_controls.rect = cr;
+        if let Some((hx, hy)) = fctx.hover_dip {
+            let hov = rect_contains(cr, hx, hy);
+            shard_controls.hovered = u8::from(hov);
+            shard_controls.hover_t = if hov { 1.0 } else { 0.0 };
+        }
     }
 
     for (sid, sh) in [
@@ -549,6 +738,7 @@ pub fn render_frame(
         (BS_SHARD_TELEMETRY, &shard_telem),
         (BS_SHARD_TRAY, &shard_tray),
         (BS_SHARD_AI, &shard_ai),
+        (BS_SHARD_CONTROLS, &shard_controls),
     ] {
         let extra_vis = if sid == BS_SHARD_AI {
             ai.visible != 0
@@ -662,9 +852,25 @@ pub fn render_frame(
                 });
             }
         }
+        if fctx.show_controls_shard && shard_controls.rect.w > 2.0 {
+            backdrop_regions.push(BackdropRegion {
+                x: shard_controls.rect.x,
+                y: shard_controls.rect.y,
+                w: shard_controls.rect.w,
+                h: shard_controls.rect.h,
+                radius: shard_controls.rect.radius,
+                opacity: (shard_controls.opacity * eff_alpha).clamp(0.0, 1.0),
+            });
+        }
         if fctx.edit_state.active == 0 {
             if shard_panel.visible != 0 && pill.open_t > 0.01 && shard_pill.rect.w > 2.0 {
-                let sr = compute_home_suite_rect(&bounds, &pill, fctx.bar_position);
+                let sr = compute_home_suite_rect(
+                    &bounds,
+                    &pill,
+                    fctx.bar_position,
+                    fctx.cfg.pill_hub_expanded,
+                    fctx.cfg.pill_show_calendar,
+                );
                 backdrop_regions.push(BackdropRegion {
                     x: sr.x,
                     y: sr.y,
@@ -672,6 +878,27 @@ pub fn render_frame(
                     h: sr.h,
                     radius: sr.radius,
                     opacity: (shard_panel.opacity * pill.open_t * eff_alpha).clamp(0.0, 1.0),
+                });
+            } else if fctx.controls_popover_open
+                && fctx.controls_pop_t > 0.01
+                && shard_controls.rect.w > 2.0
+            {
+                let cr = compute_controls_popover_rect(
+                    &bounds,
+                    &shard_controls.rect,
+                    fctx.cfg.controls_second_slider != CONTROLS_SLIDER2_OFF,
+                    fctx.controls_audio_list_open,
+                    fctx.audio.devices.len(),
+                    fctx.bar_position,
+                    fctx.controls_pop_t,
+                );
+                backdrop_regions.push(BackdropRegion {
+                    x: cr.x,
+                    y: cr.y,
+                    w: cr.w,
+                    h: cr.h,
+                    radius: cr.radius,
+                    opacity: (eff_alpha * fctx.controls_pop_t).clamp(0.0, 1.0),
                 });
             } else if fctx.tray_popover_open && shard_tray.visible != 0 && shard_tray.rect.w > 2.0 {
                 let vis_cnt = if fctx.tray_customize_mode {
@@ -688,6 +915,7 @@ pub fn render_frame(
                     vis_cnt,
                     fctx.tray_customize_mode,
                     fctx.bar_position,
+                    fctx.tray_pop_t,
                 );
                 backdrop_regions.push(BackdropRegion {
                     x: tr.x,
@@ -695,27 +923,45 @@ pub fn render_frame(
                     w: tr.w,
                     h: tr.h,
                     radius: tr.radius,
-                    opacity: eff_alpha,
+                    opacity: (eff_alpha * fctx.tray_pop_t).clamp(0.0, 1.0),
                 });
-            } else if fctx.perf_popover_open && shard_telem.visible != 0 && shard_telem.rect.w > 2.0 {
-                let pr = compute_perf_popover_rect(&bounds, &shard_telem.rect, fctx.bar_position);
+            } else if fctx.perf_popover_open
+                && fctx.perf_pop_t > 0.01
+                && shard_telem.visible != 0
+                && shard_telem.rect.w > 2.0
+            {
+                let pr = compute_perf_popover_rect(
+                    &bounds,
+                    &shard_telem.rect,
+                    fctx.bar_position,
+                    fctx.perf_pop_t,
+                );
                 backdrop_regions.push(BackdropRegion {
                     x: pr.x,
                     y: pr.y,
                     w: pr.w,
                     h: pr.h,
                     radius: pr.radius,
-                    opacity: eff_alpha,
+                    opacity: (eff_alpha * fctx.perf_pop_t).clamp(0.0, 1.0),
                 });
-            } else if fctx.ai_popover_open && shard_ai.visible != 0 && shard_ai.rect.w > 2.0 {
-                let pr = compute_ai_popover_rect(&bounds, &shard_ai.rect, fctx.bar_position);
+            } else if fctx.ai_popover_open
+                && fctx.ai_pop_t > 0.01
+                && shard_ai.visible != 0
+                && shard_ai.rect.w > 2.0
+            {
+                let pr = compute_ai_popover_rect(
+                    &bounds,
+                    &shard_ai.rect,
+                    fctx.bar_position,
+                    fctx.ai_pop_t,
+                );
                 backdrop_regions.push(BackdropRegion {
                     x: pr.x,
                     y: pr.y,
                     w: pr.w,
                     h: pr.h,
                     radius: pr.radius,
-                    opacity: eff_alpha,
+                    opacity: (eff_alpha * fctx.ai_pop_t).clamp(0.0, 1.0),
                 });
             } else if fctx.pill_event.active != 0
                 && fctx.pill_event.expand_progress > 0.02
@@ -767,6 +1013,7 @@ pub fn render_frame(
             &mut shard_telem,
             &mut shard_tray,
             &mut shard_ai,
+            &mut shard_controls,
         ] {
             sh.fill.a = (sh.fill.a * glass_mul).clamp(0.32, 0.68);
         }
@@ -798,25 +1045,84 @@ pub fn render_frame(
                 global_alpha
             };
 
-            // 1. Floating Popovers (Gamer Sound Suite, AI Limits Popover, OR Living Pill Banner)
+            // 1. Floating Popovers (Expanded Command Hub / Sound Suite, Controls Flyout, Tray, Perf, AI, OR Living Pill Banner)
             if fctx.edit_state.active == 0 {
                 if shard_panel.visible != 0 && pill.open_t > 0.01 && shard_pill.rect.w > 2.0 {
-                    let suite_rect = compute_home_suite_rect(&bounds, &pill, fctx.bar_position);
+                    let suite_rect = compute_home_suite_rect(
+                        &bounds,
+                        &pill,
+                        fctx.bar_position,
+                        fctx.cfg.pill_hub_expanded,
+                        fctx.cfg.pill_show_calendar,
+                    );
                     let panel_alpha = (shard_panel.opacity * pill.open_t * eff_alpha).clamp(0.0, 1.0);
                     hit_map.home_panel_rect = Some(suite_rect);
-                    draw_gamer_sound_suite_panel(
+                    if fctx.cfg.pill_hub_expanded {
+                        ctx.PushAxisAlignedClip(
+                            &to_rect(suite_rect),
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        let res = draw_expanded_command_hub(
+                            ctx,
+                            &surface.solid_brush,
+                            &gfx.fonts,
+                            &palette,
+                            &suite_rect,
+                            &pill,
+                            fctx,
+                            media_art_bmp.as_ref(),
+                            panel_alpha,
+                            glow_strength,
+                            &mut hit_map,
+                        );
+                        ctx.PopAxisAlignedClip();
+                        res?;
+                    } else {
+                        draw_gamer_sound_suite_panel(
+                            ctx,
+                            &surface.solid_brush,
+                            &gfx.fonts,
+                            &palette,
+                            &suite_rect,
+                            &pill,
+                            &telem,
+                            fctx,
+                            panel_alpha,
+                            glow_strength,
+                            &mut hit_map,
+                        )?;
+                    }
+                } else if fctx.controls_popover_open
+                    && fctx.controls_pop_t > 0.01
+                    && shard_controls.rect.w > 2.0
+                {
+                    let pop_rect = compute_controls_popover_rect(
+                        &bounds,
+                        &shard_controls.rect,
+                        fctx.cfg.controls_second_slider != CONTROLS_SLIDER2_OFF,
+                        fctx.controls_audio_list_open,
+                        fctx.audio.devices.len(),
+                        fctx.bar_position,
+                        fctx.controls_pop_t,
+                    );
+                    let pop_alpha = (eff_alpha * fctx.controls_pop_t).clamp(0.0, 1.0);
+                    hit_map.controls_popover_rect = Some(pop_rect);
+                    ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    let res = draw_controls_flyout(
                         ctx,
+                        &surface.solid_brush,
                         &gfx.fonts,
                         &palette,
-                        &suite_rect,
-                        &pill,
-                        &telem,
+                        &pop_rect,
                         fctx,
-                        panel_alpha,
+                        pop_alpha,
                         glow_strength,
                         &mut hit_map,
-                    )?;
+                    );
+                    ctx.PopAxisAlignedClip();
+                    res?;
                 } else if fctx.tray_popover_open
+                    && fctx.tray_pop_t > 0.01
                     && shard_tray.visible != 0
                     && shard_tray.rect.w > 2.0
                 {
@@ -834,10 +1140,14 @@ pub fn render_frame(
                         vis_cnt,
                         fctx.tray_customize_mode,
                         fctx.bar_position,
+                        fctx.tray_pop_t,
                     );
+                    let pop_alpha = (eff_alpha * fctx.tray_pop_t).clamp(0.0, 1.0);
                     hit_map.tray_popover_rect = Some(pop_rect);
-                    draw_tray_overflow_popover(
+                    ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    let res = draw_tray_overflow_popover(
                         ctx,
+                        &surface.solid_brush,
                         &gfx.fonts,
                         &palette,
                         &pop_rect,
@@ -847,35 +1157,58 @@ pub fn render_frame(
                         fctx.tray_customize_scroll,
                         fctx.cfg.button_style,
                         fctx.hover_dip,
-                        eff_alpha,
+                        pop_alpha,
                         glow_strength,
                         &mut hit_map,
-                    )?;
+                    );
+                    ctx.PopAxisAlignedClip();
+                    res?;
                 } else if fctx.perf_popover_open
+                    && fctx.perf_pop_t > 0.01
                     && shard_telem.visible != 0
                     && shard_telem.rect.w > 2.0
                 {
-                    let pop_rect =
-                        compute_perf_popover_rect(&bounds, &shard_telem.rect, fctx.bar_position);
+                    let pop_rect = compute_perf_popover_rect(
+                        &bounds,
+                        &shard_telem.rect,
+                        fctx.bar_position,
+                        fctx.perf_pop_t,
+                    );
+                    let pop_alpha = (eff_alpha * fctx.perf_pop_t).clamp(0.0, 1.0);
                     hit_map.perf_popover_rect = Some(pop_rect);
-                    draw_perf_popover(
+                    ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    let res = draw_perf_popover(
                         ctx,
+                        &surface.solid_brush,
                         &gfx.d2d_factory,
                         &gfx.fonts,
                         &palette,
                         &pop_rect,
                         &telem,
                         fctx,
-                        eff_alpha,
+                        pop_alpha,
                         glow_strength,
                         &mut hit_map,
-                    )?;
-                } else if fctx.ai_popover_open && shard_ai.visible != 0 && shard_ai.rect.w > 2.0 {
-                    let pop_rect =
-                        compute_ai_popover_rect(&bounds, &shard_ai.rect, fctx.bar_position);
+                    );
+                    ctx.PopAxisAlignedClip();
+                    res?;
+                } else if fctx.ai_popover_open
+                    && fctx.ai_pop_t > 0.01
+                    && shard_ai.visible != 0
+                    && shard_ai.rect.w > 2.0
+                {
+                    let pop_rect = compute_ai_popover_rect(
+                        &bounds,
+                        &shard_ai.rect,
+                        fctx.bar_position,
+                        fctx.ai_pop_t,
+                    );
+                    let pop_alpha = (eff_alpha * fctx.ai_pop_t).clamp(0.0, 1.0);
                     hit_map.ai_popover_rect = Some(pop_rect);
-                    draw_ai_limits_popover(
+                    ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    let res = draw_ai_limits_popover(
                         ctx,
+                        &surface.solid_brush,
                         &gfx.d2d_factory,
                         &gfx.fonts,
                         &palette,
@@ -884,10 +1217,12 @@ pub fn render_frame(
                         fctx.ai_data,
                         fctx.cfg,
                         fctx.hover_dip,
-                        eff_alpha,
+                        pop_alpha,
                         glow_strength,
                         &mut hit_map,
-                    )?;
+                    );
+                    ctx.PopAxisAlignedClip();
+                    res?;
                 } else if fctx.pill_event.active != 0
                     && fctx.pill_event.expand_progress > 0.02
                     && shard_pill.rect.w > 2.0
@@ -906,6 +1241,7 @@ pub fn render_frame(
                         hit_map.alert_banner_rect = Some(banner_rect);
                         draw_pill_alert_banner(
                             ctx,
+                            &surface.solid_brush,
                             &gfx.fonts,
                             &palette,
                             &banner_rect,
@@ -936,11 +1272,8 @@ pub fn render_frame(
                     active: 0,
                     _pad0: 0,
                 };
-                draw_glass_shard(ctx, &palette, &cap_shard, eff_alpha, false, glow_strength)?;
-                let div_brush = ctx.CreateSolidColorBrush(
-                    &to_d2d(palette.glass_border, eff_alpha * 0.55),
-                    None,
-                )?;
+                draw_glass_shard(ctx, &surface.solid_brush, &palette, &cap_shard, eff_alpha, false, glow_strength)?;
+                surface.solid_brush.SetColor(&to_d2d(palette.glass_border, eff_alpha * 0.55));
                 for pair in member_rects.windows(2) {
                     let sx = (pair[0].x + pair[0].w + pair[1].x) * 0.5;
                     ctx.DrawLine(
@@ -952,7 +1285,7 @@ pub fn render_frame(
                             x: sx,
                             y: capsule_rect.y + capsule_rect.h - 10.0,
                         },
-                        &div_brush,
+                        &surface.solid_brush,
                         1.0,
                         None,
                     );
@@ -965,7 +1298,7 @@ pub fn render_frame(
                 if !fused_member_ids[BS_SHARD_SEARCH as usize] {
                     let accent_rim = shard_search.hovered != 0 || shard_search.active != 0;
                     let hov_glow = (glow_strength + shard_search.hover_t * 0.35).min(1.0);
-                    draw_glass_shard(ctx, &palette, &shard_search, alpha, accent_rim, hov_glow)?;
+                    draw_glass_shard(ctx, &surface.solid_brush, &palette, &shard_search, alpha, accent_rim, hov_glow)?;
                 }
                 draw_search_shard_contents(ctx, &gfx.fonts, &palette, &shard_search, alpha)?;
             }
@@ -975,7 +1308,7 @@ pub fn render_frame(
                 let alpha = (shard_apps.opacity * eff_alpha).clamp(0.0, 1.0);
                 if !fused_member_ids[BS_SHARD_APPS as usize] {
                     let hov_glow = (glow_strength + shard_apps.hover_t * 0.25).min(1.0);
-                    draw_glass_shard(ctx, &palette, &shard_apps, alpha, false, hov_glow)?;
+                    draw_glass_shard(ctx, &surface.solid_brush, &palette, &shard_apps, alpha, false, hov_glow)?;
                 }
                 draw_app_dock_contents(
                     ctx,
@@ -1003,6 +1336,7 @@ pub fn render_frame(
                         || shard_pill.hovered != 0;
                     draw_glass_shard(
                         ctx,
+                        &surface.solid_brush,
                         &palette,
                         &shard_pill,
                         alpha,
@@ -1055,6 +1389,7 @@ pub fn render_frame(
                         || shard_telem.hovered != 0;
                     draw_glass_shard(
                         ctx,
+                        &surface.solid_brush,
                         &palette,
                         &shard_telem,
                         alpha,
@@ -1104,6 +1439,7 @@ pub fn render_frame(
                     let tray_glow = fctx.tray_popover_open || shard_tray.hovered != 0;
                     draw_glass_shard(
                         ctx,
+                        &surface.solid_brush,
                         &palette,
                         &shard_tray,
                         alpha,
@@ -1156,6 +1492,7 @@ pub fn render_frame(
                         || shard_ai.hovered != 0;
                     draw_glass_shard(
                         ctx,
+                        &surface.solid_brush,
                         &palette,
                         &shard_ai,
                         alpha,
@@ -1175,10 +1512,37 @@ pub fn render_frame(
                 )?;
             }
 
+            // 7b. Dedicated Quick Settings Controls Shard (Wi-Fi/Eth + Volume + Quick Controls)
+            if fctx.show_controls_shard && shard_controls.rect.w > 2.0 {
+                let alpha = (shard_controls.opacity * eff_alpha).clamp(0.0, 1.0);
+                let ctrl_glow = fctx.controls_popover_open || shard_controls.hovered != 0;
+                draw_glass_shard(
+                    ctx,
+                    &surface.solid_brush,
+                    &palette,
+                    &shard_controls,
+                    alpha,
+                    ctrl_glow,
+                    (glow_strength + shard_controls.hover_t * 0.30).min(1.0),
+                )?;
+                draw_controls_shard_contents(
+                    ctx,
+                    &surface.solid_brush,
+                    &palette,
+                    &shard_controls.rect,
+                    fctx.quick_settings,
+                    fctx.audio.master_muted,
+                    fctx.controls_popover_open,
+                    is_vertical,
+                    alpha,
+                )?;
+            }
+
             // 8. Interactive Edit Mode Overlay
             if fctx.edit_state.active != 0 {
                 draw_edit_mode_overlay(
                     ctx,
+                    &surface.solid_brush,
                     &gfx.d2d_factory,
                     &gfx.fonts,
                     &palette,
@@ -1226,6 +1590,7 @@ unsafe fn draw_thermal_breathing_rim(
 
 pub unsafe fn draw_glass_shard(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     palette: &BsPalette,
     shard: &BsShardRender,
     alpha: f32,
@@ -1248,9 +1613,8 @@ pub unsafe fn draw_glass_shard(
             h: r.h + spread * 1.4,
             radius: r.radius + spread * 0.6,
         };
-        let shadow_brush =
-            ctx.CreateSolidColorBrush(&to_d2d(palette.shadow, alpha * strength), None)?;
-        ctx.FillRoundedRectangle(&to_rounded(shadow_rect), &shadow_brush);
+        solid_brush.SetColor(&to_d2d(palette.shadow, alpha * strength));
+        ctx.FillRoundedRectangle(&to_rounded(shadow_rect), solid_brush);
     }
 
     let sheen = 0.04 + 0.06 * glow_strength + 0.03 * shard.hover_t;
@@ -1299,15 +1663,12 @@ pub unsafe fn draw_glass_shard(
 
     let inset_x = (r.radius * 0.65).min(r.w * 0.25);
     let spec_a = (0.12 + 0.24 * glow_strength + 0.10 * shard.hover_t) * alpha;
-    let spec_brush = ctx.CreateSolidColorBrush(
-        &D2D1_COLOR_F {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: spec_a.clamp(0.0, 0.72),
-        },
-        None,
-    )?;
+    solid_brush.SetColor(&D2D1_COLOR_F {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: spec_a.clamp(0.0, 0.72),
+    });
     ctx.DrawLine(
         D2D_POINT_2F {
             x: r.x + inset_x,
@@ -1317,7 +1678,7 @@ pub unsafe fn draw_glass_shard(
             x: r.x + r.w - inset_x,
             y: r.y + 1.0,
         },
-        &spec_brush,
+        solid_brush,
         1.0,
         None,
     );
@@ -1338,7 +1699,7 @@ pub unsafe fn draw_glass_shard(
             a: (shard.border.a * (0.65 + 0.75 * glow_strength)).clamp(0.10, 0.85),
         }
     };
-    let border_brush = ctx.CreateSolidColorBrush(&to_d2d(border_col, alpha), None)?;
+    solid_brush.SetColor(&to_d2d(border_col, alpha));
     let border_rect = BsRect {
         x: r.x + 0.5,
         y: r.y + 0.5,
@@ -1346,7 +1707,7 @@ pub unsafe fn draw_glass_shard(
         h: (r.h - 1.0).max(0.0),
         radius: (r.radius - 0.5).max(0.0),
     };
-    ctx.DrawRoundedRectangle(&to_rounded(border_rect), &border_brush, 1.0, None);
+    ctx.DrawRoundedRectangle(&to_rounded(border_rect), solid_brush, 1.0, None);
 
     Ok(())
 }
@@ -2264,6 +2625,7 @@ unsafe fn draw_ai_contents(
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_ai_limits_popover(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     factory: &ID2D1Factory1,
     fonts: &TextFormats,
     palette: &BsPalette,
@@ -2288,7 +2650,7 @@ unsafe fn draw_ai_limits_popover(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, palette, &pop_shard, alpha, true, glow_strength)?;
+    draw_glass_shard(ctx, solid_brush, palette, &pop_shard, alpha, true, glow_strength)?;
 
     let text_primary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
     let text_secondary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, alpha), None)?;
@@ -2529,6 +2891,7 @@ unsafe fn draw_ai_limits_popover(
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_perf_popover(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     factory: &ID2D1Factory1,
     fonts: &TextFormats,
     palette: &BsPalette,
@@ -2551,7 +2914,7 @@ unsafe fn draw_perf_popover(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, palette, &panel_shard, alpha, true, glow_strength)?;
+    draw_glass_shard(ctx, solid_brush, palette, &panel_shard, alpha, true, glow_strength)?;
 
     let text_primary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
     let text_secondary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, alpha), None)?;
@@ -3338,6 +3701,7 @@ unsafe fn draw_tray_shard_contents(
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_tray_overflow_popover(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     fonts: &TextFormats,
     palette: &BsPalette,
     r: &BsRect,
@@ -3363,7 +3727,7 @@ unsafe fn draw_tray_overflow_popover(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, palette, &panel_shard, alpha, true, glow_strength)?;
+    draw_glass_shard(ctx, solid_brush, palette, &panel_shard, alpha, true, glow_strength)?;
 
     let text_primary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
     let text_secondary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, alpha), None)?;
@@ -3863,6 +4227,7 @@ unsafe fn draw_tray_overflow_popover(
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_gamer_sound_suite_panel(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     fonts: &TextFormats,
     palette: &BsPalette,
     r: &BsRect,
@@ -3885,7 +4250,7 @@ unsafe fn draw_gamer_sound_suite_panel(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, palette, &panel_shard, alpha, true, glow_strength)?;
+    draw_glass_shard(ctx, solid_brush, palette, &panel_shard, alpha, true, glow_strength)?;
 
     if pill.open_t < 0.35 {
         return Ok(());
@@ -4071,7 +4436,7 @@ unsafe fn draw_gamer_sound_suite_panel(
     let tab_h = 22.0;
     let tab_w = (r.w - 28.0 - 12.0) / 3.0;
     let stash_lbl = if fctx.stash_items.is_empty() {
-        "Stash".to_string()
+        "Stash & Clips".to_string()
     } else {
         format!("Stash ({})", fctx.stash_items.len())
     };
@@ -4195,24 +4560,48 @@ unsafe fn draw_gamer_sound_suite_panel(
 
     match fctx.home_tab {
         HomePanelTab::Stash => {
-            // Tab 1: Persistent Drag-Anywhere Screenshot Stash
+            // Tab 1: Persistent Drag-Anywhere Screenshot Stash + Clips & OLED Quick Actions
             draw_text(
                 ctx,
                 &fonts.metric_lbl,
-                "RECENT STASHED SNIPS · DRAG ANYWHERE OR CLICK TO COPY",
+                "STASH & CLIPS · DRAG SNIP OR CLICK TO COPY",
                 D2D_RECT_F {
                     left: left_x,
                     top: body_top,
-                    right: r.x + r.w - 134.0,
+                    right: r.x + r.w - 262.0,
                     bottom: body_top + 16.0,
                 },
                 &text_secondary,
             );
             draw_pill_btn(
                 BsRect {
-                    x: r.x + r.w - 134.0,
+                    x: r.x + r.w - 256.0,
+                    y: body_top - 1.0,
+                    w: 54.0,
+                    h: 18.0,
+                    radius: 6.0,
+                },
+                "Clips",
+                Some(palette.accent),
+                HomeHitAction::OpenClipboardSearch,
+            )?;
+            draw_pill_btn(
+                BsRect {
+                    x: r.x + r.w - 196.0,
                     y: body_top - 1.0,
                     w: 58.0,
+                    h: 18.0,
+                    radius: 6.0,
+                },
+                "OLED Dim",
+                None,
+                HomeHitAction::ToggleOledDimmer,
+            )?;
+            draw_pill_btn(
+                BsRect {
+                    x: r.x + r.w - 132.0,
+                    y: body_top - 1.0,
+                    w: 56.0,
                     h: 18.0,
                     radius: 6.0,
                 },
@@ -4435,7 +4824,7 @@ unsafe fn draw_gamer_sound_suite_panel(
             }
             return Ok(());
         }
-        HomePanelTab::SoundSuite => {}
+        HomePanelTab::SoundSuite | HomePanelTab::Todo => {}
     }
 
     // Tab 0: Gamer Sound Suite (2-column layout)
@@ -4760,6 +5149,7 @@ fn days_in_month(year: u16, month: u16) -> u16 {
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_pill_alert_banner(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     fonts: &TextFormats,
     palette: &BsPalette,
     r: &BsRect,
@@ -4792,7 +5182,7 @@ unsafe fn draw_pill_alert_banner(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, &banner_pal, &shard, alpha, true, glow_strength)?;
+    draw_glass_shard(ctx, solid_brush, &banner_pal, &shard, alpha, true, glow_strength)?;
 
     let accent_brush = ctx.CreateSolidColorBrush(&to_d2d(accent, alpha), None)?;
     let text_primary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, alpha), None)?;
@@ -4948,6 +5338,7 @@ unsafe fn draw_pill_alert_banner(
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_edit_mode_overlay(
     ctx: &ID2D1DeviceContext,
+    solid_brush: &ID2D1SolidColorBrush,
     factory: &ID2D1Factory1,
     fonts: &TextFormats,
     palette: &BsPalette,
@@ -5089,7 +5480,7 @@ unsafe fn draw_edit_mode_overlay(
         active: 1,
         _pad0: 0,
     };
-    draw_glass_shard(ctx, palette, &tb_shard, 0.96, true, 0.8)?;
+    draw_glass_shard(ctx, solid_brush, palette, &tb_shard, 0.96, true, 0.8)?;
 
     let text_primary = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, 0.96), None)?;
     let hint = if edit.snap_enabled != 0 {

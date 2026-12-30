@@ -1,0 +1,31 @@
+namespace bloodshard_core.devtools
+
+test "sha256 matches nist test vectors" {
+    assert sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
+test "base64 url uuid timestamp and radix" {
+    assert base64_encode("BloodShard") == "Qmxvb2RTaGFyZA=="
+    let (ok, dec) = base64_decode("Qmxvb2RTaGFyZA==")
+    assert ok
+    assert dec == "BloodShard"
+
+    assert url_encode_str("hello world&a=1") == "hello%20world%26a%3D1"
+    assert url_decode_str("hello%20world%26a%3D1") == "hello world&a=1"
+
+    let u = format_uuid_v4(0x1122334455667788u64, 0x99aabbccddeeff00u64)
+    assert u.len() == 36u64
+    assert u[14u64..15u64] == "4"
+
+    assert unix_to_iso8601(0i64) == "1970-01-01T00:00:00Z"
+    assert unix_to_iso8601(1700000000i64) == "2023-11-14T22:13:20Z"
+
+    let r_hex = eval_devtool("hex 255", 1700000000i64, 1u64, 2u64)
+    assert r_hex.matched
+    assert r_hex.copy_value == "0xFF"
+
+    let r_dec = eval_devtool("dec 0xDEAD", 1700000000i64, 1u64, 2u64)
+    assert r_dec.matched
+    assert r_dec.copy_value == "57005"
+}

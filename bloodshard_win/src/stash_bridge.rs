@@ -759,6 +759,31 @@ pub fn pick_folder_dialog(owner: HWND, initial_dir: Option<&Path>) -> Option<Pat
     }
 }
 
+/// Opens the native Windows image file picker (`IFileOpenDialog`) for per-monitor wallpapers.
+pub fn pick_image_file_dialog(owner: HWND) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dialog.GetOptions().ok()?;
+        let _ = dialog.SetOptions(opts | FOS_FORCEFILESYSTEM);
+        let title = HSTRING::from("Choose Wallpaper Image");
+        let _ = dialog.SetTitle(PCWSTR(title.as_ptr()));
+        let name = HSTRING::from("Image Files");
+        let spec = HSTRING::from("*.png;*.jpg;*.jpeg;*.bmp;*.webp");
+        let filters = [windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC {
+            pszName: PCWSTR(name.as_ptr()),
+            pszSpec: PCWSTR(spec.as_ptr()),
+        }];
+        let _ = dialog.SetFileTypes(&filters);
+        dialog.Show(owner).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path_str = pwstr.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(pwstr.0 as *const c_void));
+        path_str.map(PathBuf::from)
+    }
+}
+
 fn next_snip_png_path() -> PathBuf {
     let dir = stash_dir();
     let _ = fs::create_dir_all(&dir);

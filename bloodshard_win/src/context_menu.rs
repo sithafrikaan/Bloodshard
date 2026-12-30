@@ -8,11 +8,11 @@
 
 use crate::apps::AppEntry;
 use crate::compositor::{BackdropRegion, GraphicsCore, WindowSurface};
-use crate::config::{BarPosition, HostConfig};
+use crate::config::{BarPosition, HostConfig, UiSpring};
 use crate::core_abi::{BloodCore, BsColor, BsRect};
 use crate::monitors::MonitorInfo;
 use crate::renderer::{
-    button_radius_for, draw_text, rect_contains, to_d2d, to_rounded, truncate_chars,
+    button_radius_for, draw_text, rect_contains, to_d2d, to_rect, to_rounded, truncate_chars,
 };
 use std::collections::VecDeque;
 use windows::core::{HSTRING, PCWSTR};
@@ -21,8 +21,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    ID2D1RenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -31,7 +31,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowLongPtrW, PostMessageW,
     RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    GWL_USERDATA, HWND_TOPMOST, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNORMAL, WA_INACTIVE, WM_ACTIVATE,
+    GWL_USERDATA, HWND_TOPMOST, SW_HIDE, SW_SHOWNORMAL, WA_INACTIVE, WM_ACTIVATE,
     WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -109,6 +109,8 @@ pub struct GlassContextMenu {
     visible: bool,
     header_app: Option<AppEntry>,
     surf_h_dip: f32,
+    open_spring: UiSpring,
+    bar_pos: BarPosition,
 }
 
 impl GlassContextMenu {
@@ -173,6 +175,8 @@ impl GlassContextMenu {
             visible: false,
             header_app: None,
             surf_h_dip: 220.0,
+            open_spring: UiSpring::new(0.0),
+            bar_pos: BarPosition::Bottom,
         })
     }
 
@@ -184,8 +188,29 @@ impl GlassContextMenu {
         self.visible
     }
 
+    pub fn is_animating(&self) -> bool {
+        self.visible && !self.open_spring.is_settled()
+    }
+
+    pub fn tick_and_render(
+        &mut self,
+        dt: f32,
+        gfx: &GraphicsCore,
+        core: &BloodCore,
+        cfg: &HostConfig,
+    ) {
+        if !self.visible {
+            return;
+        }
+        let (k, c) = cfg.effective_spring_params();
+        self.open_spring.set_params(k, c);
+        self.open_spring.step(dt);
+        let _ = self.render(gfx, core, cfg);
+    }
+
     pub fn close(&mut self) {
         self.visible = false;
+        self.open_spring.snap(0.0);
         self.header_app = None;
         self.state.hovered_idx = None;
         self.state.dismiss_requested = false;
@@ -277,6 +302,14 @@ impl GlassContextMenu {
         };
 
         self.visible = true;
+        self.bar_pos = bar_pos;
+        let (k, c) = cfg.effective_spring_params();
+        self.open_spring.set_params(k, c);
+        self.open_spring.snap(0.0);
+        self.open_spring.target = 1.0;
+        self.open_spring.impulse(1.8);
+        self.open_spring.step(1.0 / 120.0);
+
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -285,13 +318,20 @@ impl GlassContextMenu {
                 y_px,
                 w_px,
                 h_px,
-                SWP_SHOWWINDOW,
+                windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
             );
+        }
+        let _ = self.surface.resize(w_px as u32, h_px as u32, mon.dpi);
+        let _ = self.render(gfx, core, cfg);
+        unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNORMAL);
             let _ = SetForegroundWindow(self.hwnd);
             let _ = SetFocus(self.hwnd);
         }
-        let _ = self.surface.resize(w_px as u32, h_px as u32, mon.dpi);
+    }
+
+    pub fn snap_open_for_cli(&mut self, gfx: &GraphicsCore, core: &BloodCore, cfg: &HostConfig) {
+        self.open_spring.snap(1.0);
         let _ = self.render(gfx, core, cfg);
     }
 
@@ -307,23 +347,44 @@ impl GlassContextMenu {
         let mut palette = core.get_palette();
         let w = MENU_W;
         let h = self.surf_h_dip;
-        let outer = BsRect {
-            x: 0.0,
-            y: 0.0,
-            w,
-            h,
-            radius: 14.0,
+        let t_raw = self.open_spring.position.clamp(0.0, 1.0);
+        let alpha = (t_raw * 1.45).clamp(0.0, 1.0);
+        let content_alpha = ((t_raw - 0.14) / 0.86).clamp(0.0, 1.0);
+
+        // Smooth GPU spring unfold directly outward from the bar edge (same feel as Central Pill!)
+        let outer = match self.bar_pos {
+            BarPosition::Bottom => {
+                let vh = (h * (0.22 + 0.78 * t_raw)).clamp(24.0, h);
+                BsRect { x: 0.0, y: h - vh, w, h: vh, radius: 14.0 }
+            }
+            BarPosition::Top => {
+                let vh = (h * (0.22 + 0.78 * t_raw)).clamp(24.0, h);
+                BsRect { x: 0.0, y: 0.0, w, h: vh, radius: 14.0 }
+            }
+            BarPosition::Left => {
+                let vw = (w * (0.28 + 0.72 * t_raw)).clamp(36.0, w);
+                BsRect { x: 0.0, y: 0.0, w: vw, h, radius: 14.0 }
+            }
+            BarPosition::Right => {
+                let vw = (w * (0.28 + 0.72 * t_raw)).clamp(36.0, w);
+                BsRect { x: w - vw, y: 0.0, w: vw, h, radius: 14.0 }
+            }
+        };
+        let slide_y = (1.0 - t_raw) * match self.bar_pos {
+            BarPosition::Bottom => 10.0,
+            BarPosition::Top => -10.0,
+            _ => 0.0,
         };
 
         let live_blur = cfg.backdrop_blur && self.surface.has_live_blur();
-        if live_blur {
+        if live_blur && alpha > 0.02 {
             self.surface.set_backdrop_regions(&[BackdropRegion {
                 x: outer.x,
                 y: outer.y,
                 w: outer.w,
                 h: outer.h,
                 radius: outer.radius,
-                opacity: 1.0,
+                opacity: alpha,
             }]);
             let is_light = palette.panel_fill.r > 0.5 && palette.panel_fill.g > 0.5;
             palette.panel_fill.a =
@@ -360,11 +421,11 @@ impl GlassContextMenu {
             let stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
-                    color: to_d2d(top_c, 1.0),
+                    color: to_d2d(top_c, alpha),
                 },
                 D2D1_GRADIENT_STOP {
                     position: 1.0,
-                    color: to_d2d(palette.panel_fill, 1.0),
+                    color: to_d2d(palette.panel_fill, alpha),
                 },
             ];
             let scol = ID2D1RenderTarget::CreateGradientStopCollection(
@@ -375,8 +436,8 @@ impl GlassContextMenu {
             )?;
             let bg_br = ctx.CreateLinearGradientBrush(
                 &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 },
-                    endPoint: D2D_POINT_2F { x: 0.0, y: h },
+                    startPoint: D2D_POINT_2F { x: outer.x, y: outer.y },
+                    endPoint: D2D_POINT_2F { x: outer.x, y: outer.y + outer.h },
                 },
                 None,
                 &scol,
@@ -384,36 +445,38 @@ impl GlassContextMenu {
             ctx.FillRoundedRectangle(&to_rounded(outer), &bg_br);
 
             let rim_br = ctx.CreateSolidColorBrush(
-                &to_d2d(palette.accent, (0.35 + glow * 0.40).clamp(0.25, 0.85)),
+                &to_d2d(palette.accent, alpha * (0.35 + glow * 0.40).clamp(0.25, 0.85)),
                 None,
             )?;
             ctx.DrawRoundedRectangle(
                 &to_rounded(BsRect {
-                    x: 0.5,
-                    y: 0.5,
-                    w: w - 1.0,
-                    h: h - 1.0,
-                    radius: outer.radius - 0.5,
+                    x: outer.x + 0.5,
+                    y: outer.y + 0.5,
+                    w: (outer.w - 1.0).max(1.0),
+                    h: (outer.h - 1.0).max(1.0),
+                    radius: (outer.radius - 0.5).max(1.0),
                 }),
                 &rim_br,
                 1.0,
                 None,
             );
 
-            let text_pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, 1.0), None)?;
-            let text_sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, 1.0), None)?;
+            ctx.PushAxisAlignedClip(&to_rect(outer), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+            let text_pri = ctx.CreateSolidColorBrush(&to_d2d(palette.text_primary, content_alpha), None)?;
+            let text_sec = ctx.CreateSolidColorBrush(&to_d2d(palette.text_secondary, content_alpha), None)?;
             let white = ctx.CreateSolidColorBrush(
                 &D2D1_COLOR_F {
                     r: 1.0,
                     g: 1.0,
                     b: 1.0,
-                    a: 1.0,
+                    a: content_alpha,
                 },
                 None,
             )?;
-            let sep_br = ctx.CreateSolidColorBrush(&to_d2d(palette.glass_border, 0.36), None)?;
+            let sep_br = ctx.CreateSolidColorBrush(&to_d2d(palette.glass_border, content_alpha * 0.36), None)?;
 
-            let mut y = PAD;
+            let mut y = PAD + slide_y;
 
             // Optional frosted App Header row
             if let Some(ref app) = self.header_app {
@@ -564,6 +627,7 @@ impl GlassContextMenu {
                 }
             }
 
+            ctx.PopAxisAlignedClip();
             ctx.EndDraw(None, None)?;
         }
 

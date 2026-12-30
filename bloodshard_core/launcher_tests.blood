@@ -118,3 +118,31 @@ test "morph-out-of-icon spring interpolates smoothly from search origin to targe
     assert bloodshard_core.motion.abs_f64(m1.rect.w - 640.0) < 0.5
     assert m1.alpha == 1.0
 }
+
+test "multi-token and keyword search surfaces Windows Settings and Revo Uninstaller cleanly" {
+    let s = LauncherState.new(.Smooth)
+    s.add_item(1u64, .App, false, "Add or remove programs", "Settings · Installed Apps remove uninstall delete apps programs")
+    s.add_item(2u64, .App, false, "Revo Uninstaller", "App · Revo Uninstaller revounin remove uninstall")
+    s.add_item(3u64, .App, false, "Chrome Remote Viewer", "App · Browser")
+    s.add_item(4u64, .App, false, "Display Settings", "Settings · Resolution refresh rate hz hdr monitor")
+
+    // "remove" hits contiguous word boundary in title/keywords ahead of scattered subsequence
+    s.set_query("remove")
+    assert s.results.len() >= 2u64
+    assert s.results[0].item_id == 1u64
+
+    // Reversed word order multi-token query: "apps remove" -> Add or remove programs!
+    s.set_query("apps remove")
+    assert s.results.len() >= 1u64
+    assert s.results[0].item_id == 1u64
+
+    // Keyword query: "hz" or "refresh rate" -> Display Settings!
+    s.set_query("refresh rate")
+    assert s.results.len() >= 1u64
+    assert s.results[0].item_id == 4u64
+
+    // Revo Uninstaller directly found
+    s.set_query("revo")
+    assert s.results.len() >= 1u64
+    assert s.results[0].item_id == 2u64
+}

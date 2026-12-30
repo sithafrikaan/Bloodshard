@@ -630,7 +630,7 @@ pub fn ShellState.set_studio_open(mut s: ShellState, open: bool) {
 }
 
 pub fn ShellState.set_studio_tab(mut s: ShellState, tab: u32) {
-    s.studio.active_tab = if tab < 6u32 { tab } else { 0u32 }
+    s.studio.active_tab = if tab < 7u32 { tab } else { 0u32 }
 }
 
 pub fn ShellState.set_launcher_open(mut s: ShellState, open: bool) {
@@ -1089,6 +1089,19 @@ pub fn ShellState.tick(mut s: ShellState, dt: f64) {
     }
     let clamped_dt = if dt > 0.1 { 0.1 } else { dt }
 
+    let bar_dirty = !s.home_spring.is_settled()
+        || !s.search_hover_spring.is_settled()
+        || !s.pill_hover_spring.is_settled()
+        || !s.telemetry_hover_spring.is_settled()
+        || !s.ai_hover_spring.is_settled()
+        || !s.tray_hover_spring.is_settled()
+        || !s.bar_visibility_spring.is_settled()
+    for app in s.dock_apps {
+        if !app.hover_spring.is_settled() || !app.press_spring.is_settled() {
+            bar_dirty = true
+        }
+    }
+
     s.home_spring.step(clamped_dt)
     s.search_hover_spring.step(clamped_dt)
     s.pill_hover_spring.step(clamped_dt)
@@ -1185,7 +1198,9 @@ pub fn ShellState.tick(mut s: ShellState, dt: f64) {
         s.config.theme,
     )
 
-    s.rebuild_layout()
+    if bar_dirty {
+        s.rebuild_layout()
+    }
 }
 
 /// Returns the active thermal highlight color for the telemetry shard.

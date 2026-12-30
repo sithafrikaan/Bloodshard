@@ -1,0 +1,32 @@
+namespace bloodshard_core.clipboard
+
+test "password managers and secrets are excluded" {
+    assert is_excluded_process("KeePass.exe")
+    assert is_excluded_process("Bitwarden.exe")
+    assert is_excluded_process("1Password.exe")
+    assert !is_excluded_process("firefox.exe")
+    assert !is_excluded_process("WindowsTerminal.exe")
+
+    assert looks_like_secret("ghp_1234567890abcdef1234567890abcdef")
+    assert looks_like_secret("AKIAIOSFODNN7EXAMPLE")
+    assert looks_like_secret("-----BEGIN RSA PRIVATE KEY-----\nabc")
+    assert looks_like_secret("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc123def456")
+    assert !looks_like_secret("hello bloodshard world")
+    assert should_exclude_clip("KeePassXC.exe", "normal text")
+    assert !should_exclude_clip("notepad.exe", "hello world")
+}
+
+test "clip classification and transforms" {
+    assert classify_clip("https://blood-lang.org") == CLIP_KIND_LINK
+    assert classify_clip("#E11D48") == CLIP_KIND_COLOR
+    assert classify_clip("{\"a\":1}") == CLIP_KIND_CODE
+    assert classify_clip("plain notes") == CLIP_KIND_TEXT
+
+    assert transform_text("Hello World", TRANSFORM_UPPER) == "HELLO WORLD"
+    assert transform_text("Hello World", TRANSFORM_LOWER) == "hello world"
+    assert transform_text("  hi  \n", TRANSFORM_TRIM) == "hi"
+    assert transform_text("line1\n  line2\tline3", TRANSFORM_SINGLE_LINE) == "line1 line2 line3"
+
+    let pretty = transform_text("{\"a\":1,\"b\":[2,3]}", TRANSFORM_JSON_PRETTY)
+    assert pretty.len() > 18u64
+}
