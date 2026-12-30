@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub const APP_VERSION: &str = "1.1.0";
+pub const APP_VERSION: &str = "1.2.0";
 
 pub const CONTROLS_SLIDER2_OFF: u32 = 0;
 pub const CONTROLS_SLIDER2_OLED_DIMMER: u32 = 1;
@@ -226,6 +226,8 @@ pub struct HostConfig {
     pub pill_show_calendar: bool,
     pub calendar_ics_url: String,
     pub calendar_provider: u32, // 0=Google, 1=Outlook, 2=Local, 3=Local+Google
+    // v1.2 First-Time Setup ("Forge Your Shell")
+    pub onboarding_completed: bool,
 }
 
 impl HostConfig {
@@ -403,6 +405,7 @@ impl Default for HostConfig {
             pill_show_calendar: true,
             calendar_ics_url: String::new(),
             calendar_provider: 3, // Local + Google Calendar pre-filled quick-add!
+            onboarding_completed: true, // Existing configs default true; fresh install sets false!
         }
     }
 }
@@ -684,6 +687,8 @@ pub struct CliOptions {
     pub open_tray_customize: bool,
     pub open_controls: bool,
     pub open_power_menu: bool,
+    pub run_setup: bool,
+    pub setup_step: Option<usize>,
     pub open_preview: bool,
     pub open_context_menu: bool,
     pub diag_tray: bool,
@@ -791,6 +796,14 @@ impl CliOptions {
                     opts.expand_pill = true;
                     opts.open_power_menu = true;
                 }
+                "--setup" | "--onboarding" => opts.run_setup = true,
+                "--setup-step" => {
+                    if let Some(s) = args.get(i + 1).and_then(|v| v.parse::<usize>().ok()) {
+                        opts.run_setup = true;
+                        opts.setup_step = Some(s.min(5));
+                        i += 1;
+                    }
+                }
                 "--open-preview" => opts.open_preview = true,
                 "--open-context-menu" => opts.open_context_menu = true,
                 "--diag-tray" => opts.diag_tray = true,
@@ -837,12 +850,17 @@ impl ConfigStore {
             let _ = fs::create_dir_all(parent);
         }
 
-        if !path.exists() {
-            let default_cfg = HostConfig::default();
+        let is_fresh_install = !path.exists();
+        if is_fresh_install {
+            let mut default_cfg = HostConfig::default();
+            default_cfg.onboarding_completed = false;
             let _ = write_config_toml(&path, &default_cfg);
         }
 
         let mut cfg = read_config_toml(&path).unwrap_or_default();
+        if is_fresh_install {
+            cfg.onboarding_completed = false;
+        }
         apply_cli_overrides(&mut cfg, &cli);
 
         let last_modified = fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -1307,6 +1325,11 @@ pub fn parse_config_toml_str(text: &str) -> HostConfig {
                     cfg.replace_win_key = b;
                 }
             }
+            "onboarding_completed" | "windows.onboarding_completed" => {
+                if let Some(b) = parse_bool(val) {
+                    cfg.onboarding_completed = b;
+                }
+            }
             "user_greeting_name" | "appearance.user_greeting_name" | "windows.greeting_name" => {
                 let name = unquote(val);
                 if !name.is_empty() {
@@ -1572,6 +1595,7 @@ replace_taskbar = {replace_tb}
 full_height_windows = {full_height}
 auto_hide_bar = {auto_hide_bar}
 replace_win_key = {replace_win_key}
+onboarding_completed = {onboarding_done}
 
 [motion]
 preset = "{motion_str}"                 # "snappy", "smooth", or "calm"
@@ -1654,6 +1678,7 @@ pill_show_calendar = {show_cal}
         full_height = cfg.full_height_windows,
         auto_hide_bar = cfg.auto_hide_bar,
         replace_win_key = cfg.replace_win_key,
+        onboarding_done = cfg.onboarding_completed,
         stiff = cfg.custom_stiffness,
         damp = cfg.custom_damping,
         lift = cfg.hover_lift,

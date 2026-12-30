@@ -20,6 +20,7 @@ mod media;
 mod monitor_fader;
 mod monitors;
 mod network;
+mod onboarding_ui;
 mod plugins;
 mod preview_ui;
 mod profiles;
@@ -67,6 +68,7 @@ use crate::media::MediaController;
 use crate::monitor_fader::MonitorFader;
 use crate::monitors::{active_monitor, enumerate_monitors, MonitorInfo};
 use crate::network::NetworkMonitor;
+use crate::onboarding_ui::{OnboardingEvent, OnboardingWindow};
 use crate::plugins::PluginRegistry;
 use crate::preview_ui::{PreviewEvent, WindowPreviewPopup};
 use crate::profiles::{PinnedDockItem, PinnedSearchItem, ProfileStore, ShardLayoutOverride};
@@ -353,6 +355,11 @@ struct AppState {
     bg_index_rx: Option<mpsc::Receiver<Vec<SearchItem>>>,
     launcher: Option<LauncherWindow>,
     studio: Option<StudioWindow>,
+    onboarding: Option<OnboardingWindow>,
+    onboarding_pre_backup_cfg: Option<HostConfig>,
+    onboarding_highlight: Option<(u32, f32)>,
+    onboarding_sweep_t: f32,
+    onboarding_sweep_active: bool,
     preview_popup: Option<WindowPreviewPopup>,
     context_menu: Option<GlassContextMenu>,
     active_alert: Option<PillAlert>,
@@ -903,7 +910,20 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
     let cfg_store = ConfigStore::load_or_create(cli.clone());
     set_custom_stash_dir(&cfg_store.config.stash_dir);
     let profile_store = ProfileStore::load_or_create();
-    let replacing_taskbar = !cli.try_mode && cfg_store.config.replace_taskbar;
+    let should_launch_onboarding = cli.run_setup
+        || (!cfg_store.config.onboarding_completed
+            && !cli.expand_pill
+            && !cli.open_launcher
+            && !cli.open_studio
+            && !cli.open_controls
+            && !cli.open_power_menu
+            && !cli.open_preview
+            && !cli.open_context_menu);
+    // On a true fresh install, keep Windows taskbar visible during setup until user chooses on Stage 4!
+    let defer_taskbar_for_fresh_setup =
+        should_launch_onboarding && !cfg_store.config.onboarding_completed;
+    let replacing_taskbar =
+        !cli.try_mode && cfg_store.config.replace_taskbar && !defer_taskbar_for_fresh_setup;
     let taskbar_guard = if replacing_taskbar {
         Some(TaskbarGuard::activate_with_options(
             cfg_store.config.full_height_windows,
@@ -1126,6 +1146,11 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
         bg_index_rx: None,
         launcher: None,
         studio: None,
+        onboarding: None,
+        onboarding_pre_backup_cfg: None,
+        onboarding_highlight: None,
+        onboarding_sweep_t: 0.0,
+        onboarding_sweep_active: false,
         preview_popup: None,
         context_menu: None,
         active_alert: None,
@@ -1225,6 +1250,9 @@ fn run_host(cli: CliOptions, quit_msg: u32) -> Result<(), String> {
     }
     if cli.open_studio {
         state.open_studio_ui(cli.studio_tab);
+    }
+    if should_launch_onboarding {
+        state.open_onboarding_ui(cli.setup_step.unwrap_or(0), cli.setup_step.is_some());
     }
     if cli.open_edit_mode {
         state.set_edit_mode(true);
@@ -1566,6 +1594,9 @@ impl AppState {
         if let Some(h) = self.studio.as_ref().and_then(|s| s.hwnd()) {
             v.push(h);
         }
+        if let Some(h) = self.onboarding.as_ref().and_then(|o| o.hwnd()) {
+            v.push(h);
+        }
         if let Some(h) = self.preview_popup.as_ref().and_then(|p| p.hwnd()) {
             v.push(h);
         }
@@ -1624,6 +1655,16 @@ impl AppState {
         {
             return true;
         }
+        if self
+            .onboarding
+            .as_ref()
+            .map(|o| o.has_burst_animation())
+            .unwrap_or(false)
+            || self.onboarding_highlight.is_some()
+            || self.onboarding_sweep_active
+        {
+            return true;
+        }
         if !self.perf_pop_spring.is_settled()
             || !self.tray_pop_spring.is_settled()
             || !self.ai_pop_spring.is_settled()
@@ -1661,6 +1702,14 @@ impl AppState {
 
     fn any_animating(&self) -> bool {
         if self.has_interactive_animation() {
+            return true;
+        }
+        if self
+            .onboarding
+            .as_ref()
+            .map(|o| o.is_animating())
+            .unwrap_or(false)
+        {
             return true;
         }
         if self.edit_mode_active {
@@ -1792,6 +1841,18 @@ impl AppState {
                 power_menu_open: self.power_menu_open,
                 power_menu_t: self.power_menu_spring.position.clamp(0.0, 1.0),
                 power_confirm: self.power_confirm,
+                onboarding_empty_beacon: idx == 0
+                    && self
+                        .onboarding
+                        .as_ref()
+                        .map(|o| o.show_empty_bar_beacon())
+                        .unwrap_or(false),
+                onboarding_highlight: self.onboarding_highlight,
+                onboarding_sweep_t: if self.onboarding_sweep_active {
+                    self.onboarding_sweep_t
+                } else {
+                    0.0
+                },
                 home_tab: self.home_tab,
                 stash_items: &self.stash_items,
                 local_date,
@@ -1964,6 +2025,7 @@ impl AppState {
             self.preview_popup.as_ref().filter(|p| p.is_open()).and_then(|p| p.hwnd()),
             self.launcher.as_ref().filter(|l| l.is_open()).and_then(|l| l.hwnd()),
             self.studio.as_ref().filter(|s| s.is_open()).and_then(|s| s.hwnd()),
+            self.onboarding.as_ref().filter(|o| o.is_open()).and_then(|o| o.hwnd()),
         ]
         .into_iter()
         .flatten()
@@ -2685,7 +2747,8 @@ impl AppState {
                 .map(|p| p.is_open())
                 .unwrap_or(false)
             || launcher_open
-            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false);
+            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false)
+            || self.onboarding.is_some();
         let gs = self.last_game_focus;
         let auto_hide_game = self.cfg_store.config.auto_hide_in_fullscreen_game;
         let only_game_mon = self.cfg_store.config.hide_only_game_monitor;
@@ -3313,6 +3376,120 @@ impl AppState {
         let _ = studio.render(&self.gfx, &self.master_core);
         self.last_tick = Instant::now();
         self.sync_anim_timer();
+    }
+
+    fn open_onboarding_ui(&mut self, start_stage: usize, snap_for_cli: bool) {
+        self.close_all_bar_popovers();
+        self.close_context_menu();
+        self.close_preview_popup();
+        if let Some(ref mut studio) = self.studio {
+            if studio.is_open() {
+                studio.close(&self.master_core);
+            }
+        }
+        self.monitors = enumerate_monitors();
+        let pri_mon = self
+            .monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .cloned()
+            .unwrap_or_else(|| self.monitors[0].clone());
+        self.onboarding_pre_backup_cfg = Some(self.cfg_store.config.clone());
+
+        if let Ok(mut ob) = OnboardingWindow::new(
+            &self.gfx,
+            self.controller_hwnd,
+            WM_APP_OVERLAY_EVENT,
+            &pri_mon,
+            &self.monitors,
+            &self.cfg_store.config,
+            start_stage,
+        ) {
+            if snap_for_cli {
+                ob.snap_open_for_cli();
+            }
+            let _ = ob.render(&self.gfx, &self.master_core);
+            ob.reveal();
+            self.onboarding = Some(ob);
+            self.render_all_bars();
+            self.last_tick = Instant::now();
+            self.sync_anim_timer();
+        }
+    }
+
+    fn handle_onboarding_events(&mut self, events: Vec<OnboardingEvent>) {
+        for ev in events {
+            match ev {
+                OnboardingEvent::LivePreviewConfig {
+                    mut cfg,
+                    highlight_shard,
+                } => {
+                    // Never toggle Windows taskbar mid-wizard; apply it cleanly on Finish!
+                    cfg.replace_taskbar = self.cfg_store.config.replace_taskbar;
+                    if let Some(sid) = highlight_shard {
+                        self.onboarding_highlight = Some((sid, 1.0));
+                    }
+                    self.apply_config_live(cfg, false);
+                }
+                OnboardingEvent::ForgeFirstShard(mut cfg) => {
+                    cfg.replace_taskbar = self.cfg_store.config.replace_taskbar;
+                    cfg.show_pill = true;
+                    self.onboarding_highlight = Some((BS_SHARD_PILL, 1.0));
+                    self.apply_config_live(cfg, false);
+                }
+                OnboardingEvent::SendTestPillAlert => {
+                    let uname = self.cfg_store.config.user_greeting_name.clone();
+                    self.push_pill_alert(PillAlert {
+                        kind: PillAlertKind::AgentNotice,
+                        title: format!("✦ Ready to Roll, {uname}!"),
+                        subtitle: "Living Pill Bridge & Notifications are live".to_string(),
+                        status: "success".to_string(),
+                        focus_window: String::new(),
+                        file_path: None,
+                        ttl_secs: 6.0,
+                        thumb_w: 0,
+                        thumb_h: 0,
+                        thumb_pbgra: Vec::new(),
+                    });
+                }
+                OnboardingEvent::Finish {
+                    mut cfg,
+                    start_with_windows,
+                    open_studio_after,
+                    skipped,
+                } => {
+                    self.onboarding = None;
+                    if skipped {
+                        if let Some(mut backup) = self.onboarding_pre_backup_cfg.take() {
+                            backup.onboarding_completed = true;
+                            self.apply_config_live(backup, true);
+                        } else {
+                            cfg.onboarding_completed = true;
+                            self.apply_config_live(cfg, true);
+                        }
+                    } else {
+                        self.onboarding_pre_backup_cfg = None;
+                        cfg.onboarding_completed = true;
+                        let _ = set_start_with_windows(start_with_windows);
+                        // Activate or restore TaskbarGuard based on the user's explicit choice!
+                        if !self.cfg_store.cli.try_mode && cfg.replace_taskbar && !self.replacing_taskbar {
+                            let guard = TaskbarGuard::activate_with_options(cfg.full_height_windows);
+                            self.replacing_taskbar = guard.is_active();
+                            self.taskbar_guard = Some(guard);
+                        }
+                        self.apply_config_live(cfg, true);
+                        // Fire 180 Hz left-to-right celebration ripple across all forged shards!
+                        self.onboarding_sweep_active = true;
+                        self.onboarding_sweep_t = 0.01;
+                        if open_studio_after {
+                            self.open_studio_ui(None);
+                        }
+                    }
+                    self.gfx.trim_memory();
+                    self.sync_anim_timer();
+                }
+            }
+        }
     }
 
     fn handle_host_command(&mut self, cmd: HostCommand) {
@@ -4255,6 +4432,9 @@ impl AppState {
                 StudioEvent::ClearClipboardHistory => {
                     self.clipboard_mgr.clear_unpinned();
                 }
+                StudioEvent::OpenOnboarding => {
+                    self.open_onboarding_ui(0, false);
+                }
                 StudioEvent::Closed => {
                     if let Some(ref mut studio) = self.studio {
                         studio.close(&self.master_core);
@@ -4270,6 +4450,18 @@ impl AppState {
             if studio.is_open() {
                 let _ = studio.render(&self.gfx, &self.master_core);
             }
+        }
+        let ob_events = if let Some(ref mut ob) = self.onboarding {
+            let evs = ob.drain_events();
+            if ob.is_open() {
+                let _ = ob.render(&self.gfx, &self.master_core);
+            }
+            evs
+        } else {
+            Vec::new()
+        };
+        if !ob_events.is_empty() {
+            self.handle_onboarding_events(ob_events);
         }
         self.sync_anim_timer();
     }
@@ -5017,6 +5209,36 @@ impl AppState {
             && self.audio.snapshot().peak > 0.015;
 
         let mut bar_dirty = vec![false; self.bars.len()];
+        if let Some((sid, mut pulse)) = self.onboarding_highlight {
+            pulse -= dt * 1.45;
+            if pulse <= 0.01 {
+                self.onboarding_highlight = None;
+            } else {
+                self.onboarding_highlight = Some((sid, pulse));
+            }
+            for d in &mut bar_dirty {
+                *d = true;
+            }
+        }
+        if self.onboarding_sweep_active {
+            self.onboarding_sweep_t += dt * 1.35;
+            if self.onboarding_sweep_t >= 1.0 {
+                self.onboarding_sweep_active = false;
+                self.onboarding_sweep_t = 0.0;
+            }
+            for d in &mut bar_dirty {
+                *d = true;
+            }
+        }
+        if self
+            .onboarding
+            .as_ref()
+            .map(|o| o.show_empty_bar_beacon())
+            .unwrap_or(false)
+            && !bar_dirty.is_empty()
+        {
+            bar_dirty[0] = true;
+        }
         for idx in 0..self.bars.len() {
             let was_anim = self.bars[idx].core.is_animating();
             self.bars[idx].core.tick(dt);
@@ -5094,6 +5316,22 @@ impl AppState {
             if studio.is_open() && (master_was_anim || self.master_core.is_animating() || preview_anim) {
                 let _ = studio.render(&self.gfx, &self.master_core);
             }
+        }
+        let (ob_done, ob_events) = if let Some(ref mut ob) = self.onboarding {
+            let done = ob.step(dt);
+            let evs = ob.drain_events();
+            if !done {
+                let _ = ob.render(&self.gfx, &self.master_core);
+            }
+            (done, evs)
+        } else {
+            (false, Vec::new())
+        };
+        if !ob_events.is_empty() {
+            self.handle_onboarding_events(ob_events);
+        } else if ob_done {
+            self.onboarding = None;
+            self.gfx.trim_memory();
         }
 
         if let Some(dirty_at) = self.config_dirty_since {
@@ -5209,7 +5447,8 @@ impl AppState {
                 .map(|p| p.is_open())
                 .unwrap_or(false)
             || launcher_open
-            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false);
+            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false)
+            || self.onboarding.is_some();
 
         let auto_hide_game = self.cfg_store.config.auto_hide_in_fullscreen_game;
         let only_game_mon = self.cfg_store.config.hide_only_game_monitor;
@@ -5460,7 +5699,8 @@ impl AppState {
                 .map(|p| p.is_open())
                 .unwrap_or(false)
             || self.launcher.as_ref().map(|l| l.is_open()).unwrap_or(false)
-            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false);
+            || self.studio.as_ref().map(|s| s.is_open()).unwrap_or(false)
+            || self.onboarding.is_some();
         if any_overlay {
             return;
         }

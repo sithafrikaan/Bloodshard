@@ -124,6 +124,7 @@ pub enum StudioEvent {
     ApplyWallpapersNow { advance_slide: bool },
     OpenExtensionsFolder,
     ClearClipboardHistory,
+    OpenOnboarding,
     Closed,
 }
 
@@ -242,6 +243,7 @@ enum ControlId {
     Toggle(ToggleId),
     Slider(SliderId),
     EnterEditModeBtn,
+    OpenOnboardingBtn,
     CreateProfileBtn,
     ProfileCard(usize),
     DeleteProfileBtn(usize),
@@ -484,6 +486,10 @@ impl StudioWndState {
             }
             ControlId::EnterEditModeBtn => {
                 self.events.push_back(StudioEvent::EnterEditMode);
+                self.wake_host();
+            }
+            ControlId::OpenOnboardingBtn => {
+                self.events.push_back(StudioEvent::OpenOnboarding);
                 self.wake_host();
             }
             ControlId::CreateProfileBtn => {
@@ -5502,6 +5508,72 @@ unsafe fn draw_tab_profiles(
         ToggleId::AutoSwitchProfiles,
         cfg.auto_switch_profiles,
     )?;
+    y += 56.0;
+
+    // 5. Re-run the interactive First-Time Setup Experience ("Forge Your Shell")
+    let wiz_r = BsRect {
+        x,
+        y,
+        w,
+        h: 46.0,
+        radius: 12.0,
+    };
+    ui.hit_zones.push(HitZone {
+        id: ControlId::OpenOnboardingBtn,
+        rect: wiz_r,
+    });
+    let wiz_hov = ui.hover == Some(ControlId::OpenOnboardingBtn);
+    let wiz_bg = ui.ctx.CreateSolidColorBrush(
+        &to_d2d(
+            ui.palette.accent,
+            ui.alpha * if wiz_hov { 0.24 } else { 0.13 },
+        ),
+        None,
+    )?;
+    ui.ctx.FillRoundedRectangle(&to_rounded(wiz_r), &wiz_bg);
+    let wiz_rim = ui.ctx.CreateSolidColorBrush(
+        &to_d2d(ui.palette.accent, ui.alpha * if wiz_hov { 0.85 } else { 0.45 }),
+        None,
+    )?;
+    ui.ctx
+        .DrawRoundedRectangle(&to_rounded(wiz_r), &wiz_rim, 1.0, None);
+    draw_text(
+        ui.ctx,
+        &ui.gfx.fonts.panel_body,
+        "✦ Run First-Time Setup Wizard",
+        D2D_RECT_F {
+            left: x + 14.0,
+            top: y + 6.0,
+            right: x + w - 120.0,
+            bottom: y + 25.0,
+        },
+        &pri,
+    );
+    draw_text(
+        ui.ctx,
+        &ui.gfx.fonts.metric_lbl,
+        "Re-experience the interactive Forge Your Shell onboarding & tour",
+        D2D_RECT_F {
+            left: x + 14.0,
+            top: y + 24.0,
+            right: x + w - 120.0,
+            bottom: y + 41.0,
+        },
+        &sec,
+    );
+    let go_r = BsRect {
+        x: x + w - 104.0,
+        y: y + 10.0,
+        w: 92.0,
+        h: 26.0,
+        radius: 8.0,
+    };
+    let go_bg = ui.ctx.CreateSolidColorBrush(
+        &to_d2d(ui.palette.accent, ui.alpha * if wiz_hov { 0.96 } else { 0.82 }),
+        None,
+    )?;
+    ui.ctx.FillRoundedRectangle(&to_rounded(go_r), &go_bg);
+    draw_text(ui.ctx, &ui.gfx.fonts.badge_small, "Launch →", to_rect(go_r), &white);
 
     Ok(())
 }

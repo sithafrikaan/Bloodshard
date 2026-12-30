@@ -5,13 +5,13 @@
 
 ---
 
-## Current Status & Verified Metrics (`v1.1.0`)
+## Current Status & Verified Metrics (`v1.2.0`)
 
-| Dimension | Verified `v1.1.0` Result | Target / Budget |
+| Dimension | Verified `v1.2.0` Result | Target / Budget |
 |---|---|---|
-| **Shipped Binaries (`dist/`)** | `bloodshard.exe` (**1,440 KB**), `bloodshard_core.dll` (**563.5 KB**), `bloodshard_watchdog.exe` (**152 KB**) | Watchdog `< 1 MB` |
-| **Test & Lint Suite** | `blood check` OK, **55/55** Blood tests, **45/45** Rust unit tests (**100 total**), **0 compiler warnings** | 100% green |
-| **Working Set RAM** | **~30–33 MB** dual-monitor with live 26 px Gaussian frosted blur; Watchdog **~4.9 MB** | `< 40 MB` / `< 50 MB` |
+| **Shipped Binaries (`dist/`)** | `bloodshard.exe` (**1,492 KB**), `bloodshard_core.dll` (**563.5 KB**), `bloodshard_watchdog.exe` (**152 KB**) | Watchdog `< 1 MB` |
+| **Test & Lint Suite** | `blood check` OK, **55/55** Blood tests, **47/47** Rust unit tests (**102 total**), **0 compiler warnings** | 100% green |
+| **Working Set RAM** | **~30–33 MB** dual-monitor with live 26 px Gaussian frosted blur (Setup wizard drops to 0 KB on close); Watchdog **~4.9 MB** | `< 40 MB` / `< 50 MB` |
 | **Idle CPU / Animation Cadence** | **0.00%** at rest (`Condvar`-parked); **179.6 Hz** (`5.57 ms/frame`) DWM VBlank interactive springs | `< 1%` idle / native Hz |
 | **Edge-to-Edge Full-Height Work Area** | Both monitors expand to **100% full height** (`2560×1440` + `1440×2560`) under the floating glass bar while preserving docked side panels & zero Windows taskbar peek | Full-height maximized apps |
 | **Watchdog Hard-Kill Recovery** | Automatic restore of `Shell_TrayWnd`, `Shell_SecondaryTrayWnd`, `EnableWindow(true)`, AND exact original `ABM_SETSTATE` + work areas after `Stop-Process -Force` | Instant guaranteed restore |
@@ -371,3 +371,18 @@ Every major refinement in BloodShard came directly from real-world usage on `JH-
 - **Upgraded Taller Central Pill "Expanded Command Hub" & Animated Power Menu (`hub_ui.rs`, `media.rs`, `calendar_hub.rs`, `studio_ui.rs`):**
   - Added live **GSMTC Album Artwork** + timeline progress bar in the Now Playing Hero card, **`Sound Suite` | `Stash` | `To-Do`** tabs (with Compact fallback toggle), **Docked 7-Day Week Strip & Schedule Preview** (natural time quick-add opening pre-filled Google Calendar / Outlook Web + passive 30-min read-only `.ics` feed paused during games), custom editable **Greeting Name** in Studio → *Appearance*, and a dedicated bottom footer housing a 180 Hz spring-animated **Power Menu** (`Lock`, `Sleep`, `Sign Out`, 2-click safety-confirmed `Restart` & `Shut Down`, `Quit BloodShard`) with **4 selectable vector icon styles** (`Classic`, `Bolt`, `Ring`, `Minimal`) right under `Tray Overflow Icon` in Studio → *Widgets*.
 - **Test Suite:** Expanded to **100 passing tests** (**55/55** Blood + **45/45** Rust) with **0 compiler warnings**.
+
+---
+
+## v1.2.0 — Dedicated 180 Hz First-Time Setup Experience ("Forge Your Shell") (Shipped)
+
+- **Dedicated Frosted-Glass Onboarding Window (`onboarding_ui.rs`, `main.rs`, `renderer.rs`):**
+  - Built a standalone 26 px hardware-blurred WinRT `HostBackdropBrush` + Direct2D 6-stage interactive setup wizard (`780 × 560 DIP`) synchronized with the live desktop bar below it and completely dropped (`None`) on close for **0 KB residual RAM**.
+  - **Stage 0 (Welcome & Identity):** Breathing faceted crystal emblem with orbiting sparkle ring, inline editable Greeting Name input, and live `"✦ Ready for your first shard"` pulsing arrival beacon at the bottom center of Display 1.
+  - **Stage 1 (Forge Your First Shard):** Interactive Central Pill hero card with live EQ animation; clicking **`✦ Forge Central Pill`** launches a glowing shard arc downward onto the real desktop bar and springs the live Central Pill into existence with an expanding accent halo.
+  - **Stage 2 (Assemble Your Bar):** 3 quick-forge presets (`Gamer Full Rig`, `Clean Essentials`, `Minimal Zen`) + 6 live interactive shard cards (`Search Anything`, `App Dock`, `Rig Telemetry`, `System Tray`, `Controls Center`, `AI Plan Ring`).
+  - **Stage 3 (Make It Yours):** Real-time Dark/Light glass toggle, 7 accent swatches (including Wallpaper Adaptive), 180 Hz Spring Motion Feel + live `▶ Test Spring` track, and live vector pickers for **Power Menu Icon** & **Tray Overflow Icon**.
+  - **Stage 4 (Displays & Taskbar Safety):** Interactive Connected Monitor Canvas (`Bottom | Top | Left | Right` edges), `All Displays / Primary Only`, safe non-destructive choice between **Replace Windows Taskbar (152 KB Watchdog Protected)** vs **Side-by-Side Preview**, and **Start with Windows**.
+  - **Stage 5 (Master Your Shell & Finale):** Animated 4-card visual tour (glowing **Studio** pointer, live animated **Edit Mode** two-shard snap & fuse demo, cycling **Search Anything** ticker, **`⚡ Send Live Test Notification to My Pill`** interactive button) culminating in a **180 Hz left-to-right celebration ripple** across every forged shard on the live bar.
+- **Smart First-Run Trigger & Re-Run Anytime (`config.rs`, `studio_ui.rs`):** Auto-launches only on fresh installs (`onboarding_completed = false` when no `config.toml` exists yet), keeping the Windows taskbar visible until confirmed, and is accessible anytime via `--setup` or **`✦ Run First-Time Setup Wizard`** in **Studio → Profiles & Edit**.
+- **Test Suite:** Expanded to **102 passing tests** (**55/55** Blood + **47/47** Rust) with **0 compiler warnings**.

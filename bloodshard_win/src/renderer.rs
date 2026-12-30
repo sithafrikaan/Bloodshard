@@ -122,6 +122,9 @@ pub struct FrameContext<'a> {
     pub power_menu_open: bool,
     pub power_menu_t: f32,
     pub power_confirm: Option<PowerMenuAction>,
+    pub onboarding_empty_beacon: bool,
+    pub onboarding_highlight: Option<(u32, f32)>,
+    pub onboarding_sweep_t: f32,
     pub home_tab: HomePanelTab,
     pub stash_items: &'a [StashEntry],
     pub local_date: (u16, u16, u16, u16), // (year, month 1..12, day 1..31, dow 0=Sun..6=Sat)
@@ -815,7 +818,23 @@ pub fn render_frame(
     let mut backdrop_regions: Vec<BackdropRegion> = Vec::with_capacity(8);
 
     // Pre-compute live Windows 11 HostBackdropBrush blur regions for every visible glass island
-    if live_blur && (global_alpha > 0.01 || fctx.edit_state.active != 0) {
+    if live_blur && fctx.onboarding_empty_beacon {
+        let bw = 250.0f32.min((bounds.surface_width - 24.0).max(160.0));
+        let bh = (50.0 * fctx.cfg.bar_scale).clamp(38.0, 66.0);
+        let bx = (bounds.surface_width - bw) * 0.5;
+        let by = match fctx.bar_position {
+            BarPosition::Top => fctx.cfg.edge_margin,
+            _ => (bounds.surface_height - fctx.cfg.edge_margin - bh).max(8.0),
+        };
+        backdrop_regions.push(BackdropRegion {
+            x: bx,
+            y: by,
+            w: bw,
+            h: bh,
+            radius: bh * 0.5,
+            opacity: 0.72,
+        });
+    } else if live_blur && (global_alpha > 0.01 || fctx.edit_state.active != 0) {
         let eff_alpha = if fctx.edit_state.active != 0 {
             global_alpha.max(0.95)
         } else {
@@ -1038,7 +1057,58 @@ pub fn render_frame(
             a: 0.0,
         }));
 
-        if global_alpha > 0.005 || fctx.edit_state.active != 0 {
+        if fctx.onboarding_empty_beacon {
+            // Subtle breathing arrival silhouette on Stage 1 / pre-forge Stage 2!
+            let bw = 250.0f32.min((bounds.surface_width - 24.0).max(160.0));
+            let bh = (50.0 * fctx.cfg.bar_scale).clamp(38.0, 66.0);
+            let bx = (bounds.surface_width - bw) * 0.5;
+            let by = match fctx.bar_position {
+                BarPosition::Top => fctx.cfg.edge_margin,
+                _ => (bounds.surface_height - fctx.cfg.edge_margin - bh).max(8.0),
+            };
+            let pulse = 0.55 + 0.45 * (fctx.time_secs * 2.6).sin();
+            let br = BsRect {
+                x: bx,
+                y: by,
+                w: bw,
+                h: bh,
+                radius: bh * 0.5,
+            };
+            hit_map.shard_rects.clear();
+            hit_map.shard_rects.push((BS_SHARD_PILL, br));
+            surface
+                .solid_brush
+                .SetColor(&to_d2d(palette.accent_glow, 0.16 * pulse));
+            ctx.FillRoundedRectangle(
+                &to_rounded(BsRect {
+                    x: br.x - 4.0,
+                    y: br.y - 4.0,
+                    w: br.w + 8.0,
+                    h: br.h + 8.0,
+                    radius: br.radius + 4.0,
+                }),
+                &surface.solid_brush,
+            );
+            surface
+                .solid_brush
+                .SetColor(&to_d2d(palette.glass_fill, 0.52));
+            ctx.FillRoundedRectangle(&to_rounded(br), &surface.solid_brush);
+            surface
+                .solid_brush
+                .SetColor(&to_d2d(palette.accent, 0.45 + 0.40 * pulse));
+            ctx.DrawRoundedRectangle(&to_rounded(br), &surface.solid_brush, 1.4, None);
+            let lbl_br = ctx.CreateSolidColorBrush(
+                &to_d2d(palette.text_primary, 0.72 + 0.20 * pulse),
+                None,
+            )?;
+            draw_text(
+                ctx,
+                &gfx.fonts.button_lbl,
+                "✦  Ready for your first shard",
+                to_rect(br),
+                &lbl_br,
+            );
+        } else if global_alpha > 0.005 || fctx.edit_state.active != 0 {
             let eff_alpha = if fctx.edit_state.active != 0 {
                 global_alpha.max(0.95)
             } else {
@@ -1536,6 +1606,62 @@ pub fn render_frame(
                     is_vertical,
                     alpha,
                 )?;
+            }
+
+            // 7c. Onboarding Shard-Forge Accent Halo & Finale Celebration Light-Wave Sweep!
+            if let Some((hl_sid, pulse_t)) = fctx.onboarding_highlight {
+                let p = pulse_t.clamp(0.0, 1.0);
+                if p > 0.01 {
+                    if let Some((_, hr)) = hit_map.shard_rects.iter().find(|(s, _)| *s == hl_sid) {
+                        let expand = (1.0 - p) * 14.0;
+                        let halo_r = BsRect {
+                            x: hr.x - expand,
+                            y: hr.y - expand,
+                            w: hr.w + expand * 2.0,
+                            h: hr.h + expand * 2.0,
+                            radius: hr.radius + expand * 0.6,
+                        };
+                        surface
+                            .solid_brush
+                            .SetColor(&to_d2d(palette.accent_glow, p * 0.34));
+                        ctx.FillRoundedRectangle(&to_rounded(halo_r), &surface.solid_brush);
+                        surface
+                            .solid_brush
+                            .SetColor(&to_d2d(palette.accent, p * 0.95));
+                        ctx.DrawRoundedRectangle(&to_rounded(*hr), &surface.solid_brush, 2.2, None);
+                    }
+                }
+            }
+            if fctx.onboarding_sweep_t > 0.005 && fctx.onboarding_sweep_t < 0.995 {
+                let mut min_x = f32::MAX;
+                let mut max_x = f32::MIN;
+                for (_, r) in &hit_map.shard_rects {
+                    min_x = min_x.min(r.x);
+                    max_x = max_x.max(r.x + r.w);
+                }
+                if max_x > min_x + 10.0 {
+                    let wave_x = min_x + (max_x - min_x) * fctx.onboarding_sweep_t;
+                    for (_, r) in &hit_map.shard_rects {
+                        let cx = r.x + r.w * 0.5;
+                        let dist = ((cx - wave_x).abs() / 160.0).clamp(0.0, 1.0);
+                        let glow = (1.0 - dist).powi(2);
+                        if glow > 0.04 {
+                            surface
+                                .solid_brush
+                                .SetColor(&to_d2d(palette.accent_glow, glow * 0.36));
+                            ctx.FillRoundedRectangle(&to_rounded(*r), &surface.solid_brush);
+                            surface
+                                .solid_brush
+                                .SetColor(&to_d2d(palette.accent, glow * 0.95));
+                            ctx.DrawRoundedRectangle(
+                                &to_rounded(*r),
+                                &surface.solid_brush,
+                                2.0,
+                                None,
+                            );
+                        }
+                    }
+                }
             }
 
             // 8. Interactive Edit Mode Overlay
