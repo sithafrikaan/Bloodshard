@@ -1128,30 +1128,56 @@ pub fn ShellState.tick(mut s: ShellState, dt: f64) {
     }
 
     // Real audio-reactive 5-bar equalizer & rim glow driven by WASAPI peak
-    let audio_active = s.config.audio_reactive_pill && s.audio.audio_peak > 0.008 && !s.config.reduced_motion
-    s.audio.reactive_active = audio_active
-    let bar_weights = [0.62f64, 0.86, 1.0, 0.84, 0.58]
+    let peak_live = s.config.audio_reactive_pill && s.audio.audio_peak > 0.002 && !s.config.reduced_motion
+    let bar_weights = [0.68f64, 0.90, 1.0, 0.88, 0.64]
     let bar_offsets = [0.0f64, 1.35, 2.7, 4.05, 5.4]
-    if audio_active {
-        s.audio.phase = s.audio.phase + clamped_dt * 10.5
-        let attack = bloodshard_core.motion.clamp_f64(clamped_dt * 22.0, 0.0, 1.0)
-        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 9.0, 0.0, 1.0)
+    let bar_harm = [1.0f64, 1.27, 0.89, 1.41, 1.13]
+    if peak_live {
+        s.audio.phase = s.audio.phase + clamped_dt * 8.2
+        // Perceptual sqrt curve (4 Newton steps) lifts quiet acoustic/choral tracks gracefully
+        // while keeping loud peaks punchy without clipping flat!
+        let p = bloodshard_core.motion.clamp_f64(s.audio.audio_peak, 0.0, 1.0)
+        let r = if p > 0.0001 { 0.5 * (p + 0.25) } else { 0.0 }
+        if p > 0.0001 {
+            r = 0.5 * (r + p / r)
+            r = 0.5 * (r + p / r)
+            r = 0.5 * (r + p / r)
+            r = 0.5 * (r + p / r)
+        }
+        let energy = bloodshard_core.motion.clamp_f64(r * 1.32, 0.0, 1.0)
+        let attack = bloodshard_core.motion.clamp_f64(clamped_dt * 24.0, 0.0, 1.0)
+        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 8.5, 0.0, 1.0)
         for i in 0..5 {
-            let wave = 0.65 + 0.35 * sin_approx(s.audio.phase + bar_offsets[i])
-            let target = bloodshard_core.motion.clamp_f64(s.audio.audio_peak * bar_weights[i] * wave * 1.25, 0.05, 1.0)
+            let w1 = 0.5 + 0.5 * sin_approx(s.audio.phase * bar_harm[i] + bar_offsets[i])
+            let w2 = 0.5 + 0.5 * sin_approx(s.audio.phase * 1.63 - bar_offsets[i] * 0.7)
+            let wave = 0.38 + 0.62 * (0.65 * w1 + 0.35 * w2)
+            let target = bloodshard_core.motion.clamp_f64(energy * bar_weights[i] * wave, 0.08, 1.0)
             let rate = if target > s.audio.bars[i] { attack } else { decay }
             s.audio.bars[i] = bloodshard_core.motion.lerp_f64(s.audio.bars[i], target, rate)
         }
-        let glow_target = bloodshard_core.motion.clamp_f64(s.audio.audio_peak * 1.15, 0.0, 1.0)
+        let glow_target = bloodshard_core.motion.clamp_f64(energy * 0.95, 0.0, 1.0)
         s.audio.rim_glow = bloodshard_core.motion.lerp_f64(s.audio.rim_glow, glow_target, attack)
+        s.audio.reactive_active = true
     } else {
-        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 14.0, 0.0, 1.0)
+        let decay = bloodshard_core.motion.clamp_f64(clamped_dt * 9.5, 0.0, 1.0)
+        let any_left = false
         for i in 0..5 {
             let next_v = bloodshard_core.motion.lerp_f64(s.audio.bars[i], 0.0, decay)
-            s.audio.bars[i] = if next_v < 0.004 || !s.config.audio_reactive_pill { 0.0 } else { next_v }
+            if next_v < 0.008 || !s.config.audio_reactive_pill {
+                s.audio.bars[i] = 0.0
+            } else {
+                s.audio.bars[i] = next_v
+                any_left = true
+            }
         }
         let next_g = bloodshard_core.motion.lerp_f64(s.audio.rim_glow, 0.0, decay)
-        s.audio.rim_glow = if next_g < 0.004 || !s.config.audio_reactive_pill { 0.0 } else { next_g }
+        if next_g < 0.008 || !s.config.audio_reactive_pill {
+            s.audio.rim_glow = 0.0
+        } else {
+            s.audio.rim_glow = next_g
+            any_left = true
+        }
+        s.audio.reactive_active = any_left
     }
 
     // Telemetry smoothing & GPU thermal-breathing pulse

@@ -224,6 +224,10 @@ pub struct BarHitMap {
     pub controls_popover_rect: Option<BsRect>,
     pub controls_buttons: Vec<(BsRect, ControlsHitAction)>,
     pub controls_sliders: Vec<ControlsSliderHit>,
+    /// Stable full-open (`open_t = 1.0`) bounding rect of whichever single popover/hub/alert is
+    /// currently open or animating, so `SetWindowRgn` updates ONCE on open & ONCE on close
+    /// (0 per-frame GDI churn, 0 visual clipping, AND 100% click-through across the rest of the screen!).
+    pub popover_region_rect: Option<BsRect>,
     pub edit_toolbar_rect: Option<BsRect>,
     pub edit_buttons: Vec<(BsRect, EditToolbarAction)>,
 }
@@ -1125,6 +1129,15 @@ pub fn render_frame(
                         fctx.cfg.pill_hub_expanded,
                         fctx.cfg.pill_show_calendar,
                     );
+                    let mut full_pill = pill;
+                    full_pill.open_t = 1.0;
+                    hit_map.popover_region_rect = Some(compute_home_suite_rect(
+                        &bounds,
+                        &full_pill,
+                        fctx.bar_position,
+                        fctx.cfg.pill_hub_expanded,
+                        fctx.cfg.pill_show_calendar,
+                    ));
                     let panel_alpha = (shard_panel.opacity * pill.open_t * eff_alpha).clamp(0.0, 1.0);
                     hit_map.home_panel_rect = Some(suite_rect);
                     if fctx.cfg.pill_hub_expanded {
@@ -1175,6 +1188,15 @@ pub fn render_frame(
                         fctx.bar_position,
                         fctx.controls_pop_t,
                     );
+                    hit_map.popover_region_rect = Some(compute_controls_popover_rect(
+                        &bounds,
+                        &shard_controls.rect,
+                        fctx.cfg.controls_second_slider != CONTROLS_SLIDER2_OFF,
+                        fctx.controls_audio_list_open,
+                        fctx.audio.devices.len(),
+                        fctx.bar_position,
+                        1.0,
+                    ));
                     let pop_alpha = (eff_alpha * fctx.controls_pop_t).clamp(0.0, 1.0);
                     hit_map.controls_popover_rect = Some(pop_rect);
                     ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1212,6 +1234,14 @@ pub fn render_frame(
                         fctx.bar_position,
                         fctx.tray_pop_t,
                     );
+                    hit_map.popover_region_rect = Some(compute_tray_popover_rect(
+                        &bounds,
+                        &shard_tray.rect,
+                        vis_cnt,
+                        fctx.tray_customize_mode,
+                        fctx.bar_position,
+                        1.0,
+                    ));
                     let pop_alpha = (eff_alpha * fctx.tray_pop_t).clamp(0.0, 1.0);
                     hit_map.tray_popover_rect = Some(pop_rect);
                     ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1244,6 +1274,12 @@ pub fn render_frame(
                         fctx.bar_position,
                         fctx.perf_pop_t,
                     );
+                    hit_map.popover_region_rect = Some(compute_perf_popover_rect(
+                        &bounds,
+                        &shard_telem.rect,
+                        fctx.bar_position,
+                        1.0,
+                    ));
                     let pop_alpha = (eff_alpha * fctx.perf_pop_t).clamp(0.0, 1.0);
                     hit_map.perf_popover_rect = Some(pop_rect);
                     ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1273,6 +1309,12 @@ pub fn render_frame(
                         fctx.bar_position,
                         fctx.ai_pop_t,
                     );
+                    hit_map.popover_region_rect = Some(compute_ai_popover_rect(
+                        &bounds,
+                        &shard_ai.rect,
+                        fctx.bar_position,
+                        1.0,
+                    ));
                     let pop_alpha = (eff_alpha * fctx.ai_pop_t).clamp(0.0, 1.0);
                     hit_map.ai_popover_rect = Some(pop_rect);
                     ctx.PushAxisAlignedClip(&to_rect(pop_rect), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1306,6 +1348,13 @@ pub fn render_frame(
                             has_thumb,
                             fctx.bar_position,
                         );
+                        hit_map.popover_region_rect = Some(compute_alert_banner_rect(
+                            &bounds,
+                            &shard_pill.rect,
+                            1.0,
+                            has_thumb,
+                            fctx.bar_position,
+                        ));
                         let banner_alpha =
                             (fctx.pill_event.expand_progress * eff_alpha).clamp(0.0, 1.0);
                         hit_map.alert_banner_rect = Some(banner_rect);
@@ -2292,20 +2341,21 @@ unsafe fn draw_pill_contents(
 
         let eq_x = div_x + 8.0;
         let eq_cy = rect.y + rect.h * 0.5;
-        let show_reactive = audio_render.reactive_active != 0;
+        let show_reactive = audio_render.reactive_active != 0
+            || audio_render.bars.iter().any(|&v| v > 0.01);
         let eq_end_x = if show_reactive {
             for i in 0..BS_AUDIO_BAR_COUNT {
-                let h = 3.0 + 13.0 * audio_render.bars[i].clamp(0.0, 1.0);
+                let h = 3.2 + 15.8 * audio_render.bars[i].clamp(0.0, 1.0);
                 let bar = BsRect {
-                    x: eq_x + (i as f32) * 3.6,
+                    x: eq_x + (i as f32) * 3.8,
                     y: eq_cy - h * 0.5,
-                    w: 2.1,
+                    w: 2.3,
                     h,
-                    radius: 1.05,
+                    radius: 1.15,
                 };
                 ctx.FillRoundedRectangle(&to_rounded(bar), &accent_brush);
             }
-            eq_x + (BS_AUDIO_BAR_COUNT as f32) * 3.6 + 6.0
+            eq_x + (BS_AUDIO_BAR_COUNT as f32) * 3.8 + 6.0
         } else if media.has_session {
             for i in 0..3 {
                 let h = if media.is_playing {

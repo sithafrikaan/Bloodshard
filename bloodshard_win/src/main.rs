@@ -231,8 +231,8 @@ impl VsyncPacer {
                             }
                         }
                         PacerMode::AmbientEq => {
-                            // ~35fps silky cadence for ambient audio equalizer (keeps CPU ~1% during music/Twitch!)
-                            std::thread::sleep(Duration::from_millis(28));
+                            // Silky 60fps cadence for ambient audio equalizer & thermal glow (<1% CPU)
+                            std::thread::sleep(Duration::from_millis(16));
                         }
                         PacerMode::Idle => continue,
                     }
@@ -1474,12 +1474,13 @@ impl BarInstance {
         }
     }
 
-    fn update_click_through_region(&mut self, edit_mode: bool, suspend_for_anim: bool) {
+    fn update_click_through_region(&mut self, edit_mode: bool) {
         let scale = self.dpi_scale();
-        // NEVER churn GDI SetWindowRgn per-frame mid-animation — WM_NCHITTEST already handles exact
-        // pixel-perfect click-through, and suspending GDI region rebuilds prevents synchronous DWM
-        // clip-tree stalls during 180Hz Pill/Popover springs!
-        if (edit_mode && !self.bar_pos.is_vertical()) || suspend_for_anim {
+        // NEVER clear SetWindowRgn(NULL) outside Edit Mode! On Windows, WM_NCHITTEST -> HTTRANSPARENT
+        // only passes clicks through to windows on the SAME thread (never cross-process to Desktop /
+        // Spotify / Firefox!). Keeping a tight HRGN around `shard_rects` + stable `popover_region_rect`
+        // guarantees 100% click-through everywhere above the bar AND 0 per-frame GDI churn!
+        if edit_mode && !self.bar_pos.is_vertical() {
             let w_px = (self.surface_w_dip * scale).round() as i32;
             let h_px = (self.surface_h_dip * scale).round() as i32;
             let sig = vec![(0, 0, w_px, h_px)];
@@ -1511,19 +1512,19 @@ impl BarInstance {
                 rects_px.push((left, top, right, bottom, rad));
             }
 
-            // Include expanded Sound Suite, System Tray Overflow, Performance Popover, AI Limits Popover, Controls Flyout, OR Living Pill Banner
-            for extra in [
-                self.hit_map.home_panel_rect,
-                self.hit_map.tray_popover_rect,
-                self.hit_map.perf_popover_rect,
-                self.hit_map.ai_popover_rect,
-                self.hit_map.controls_popover_rect,
-                self.hit_map.alert_banner_rect,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let pad = (8.0 * scale).round() as i32;
+            // Include the stable full-open target rect of whichever single popover is active/animating
+            // (changes ONCE on open and ONCE on close — zero per-frame GDI stalls at 180Hz!)
+            let extra_opt = self
+                .hit_map
+                .popover_region_rect
+                .or(self.hit_map.home_panel_rect)
+                .or(self.hit_map.tray_popover_rect)
+                .or(self.hit_map.perf_popover_rect)
+                .or(self.hit_map.ai_popover_rect)
+                .or(self.hit_map.controls_popover_rect)
+                .or(self.hit_map.alert_banner_rect);
+            if let Some(extra) = extra_opt {
+                let pad = (10.0 * scale).round() as i32;
                 let left = ((extra.x * scale).floor() as i32 - pad).max(0);
                 let top = ((extra.y * scale).floor() as i32 - pad).max(0);
                 let right = ((extra.x + extra.w) * scale).ceil() as i32 + pad;
@@ -1715,7 +1716,7 @@ impl AppState {
         if self.edit_mode_active {
             return false;
         }
-        if self.cfg_store.config.audio_reactive_pill && self.audio.snapshot().peak > 0.015 {
+        if self.cfg_store.config.audio_reactive_pill && self.audio.snapshot().peak > 0.002 {
             return true;
         }
         self.bars.iter().any(|b| b.core.is_animating())
@@ -1733,9 +1734,9 @@ impl AppState {
         } else if !want && self.anim_timer_active {
             self.anim_timer_active = false;
             self.idle_since = Some(Instant::now());
-            // Tighten GDI click-through regions cleanly once springs settle (zero mid-flight churn!)
+            // Tighten GDI click-through regions cleanly once springs settle
             for bar in &mut self.bars {
-                bar.update_click_through_region(self.edit_mode_active, false);
+                bar.update_click_through_region(self.edit_mode_active);
             }
         }
     }
@@ -1754,12 +1755,6 @@ impl AppState {
 
         let local_st = unsafe { GetLocalTime() };
         let local_date = (local_st.wYear, local_st.wMonth, local_st.wDay, local_st.wDayOfWeek);
-
-        let popover_anim = !self.perf_pop_spring.is_settled()
-            || !self.tray_pop_spring.is_settled()
-            || !self.ai_pop_spring.is_settled()
-            || !self.controls_pop_spring.is_settled()
-            || !self.power_menu_spring.is_settled();
 
         if let Some(bar) = self.bars.get_mut(idx) {
             let mon_pos = cfg.effective_position_for_monitor(bar.monitor.index);
@@ -1867,8 +1862,7 @@ impl AppState {
             if let Ok(hm) = render_frame(&self.gfx, &mut bar.surface, &bar.core, &fctx) {
                 bar.hit_map = hm;
             }
-            let bar_in_motion = popover_anim || bar.core.is_animating();
-            bar.update_click_through_region(self.edit_mode_active, bar_in_motion);
+            bar.update_click_through_region(self.edit_mode_active);
         }
     }
 
@@ -5180,7 +5174,7 @@ impl AppState {
         self.last_tick = now;
 
         if self.cfg_store.config.audio_reactive_pill
-            && (!interactive || now.duration_since(self.last_audio_eq_tick) >= Duration::from_millis(28))
+            && (!interactive || now.duration_since(self.last_audio_eq_tick) >= Duration::from_millis(15))
         {
             self.last_audio_eq_tick = now;
             self.sync_audio_to_cores();
@@ -5206,7 +5200,7 @@ impl AppState {
         }
 
         let audio_reactive_active = self.cfg_store.config.audio_reactive_pill
-            && self.audio.snapshot().peak > 0.015;
+            && self.audio.snapshot().peak > 0.002;
 
         let mut bar_dirty = vec![false; self.bars.len()];
         if let Some((sid, mut pulse)) = self.onboarding_highlight {
